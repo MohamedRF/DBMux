@@ -3,3 +3,5 @@ dist
 data
 secrets
 package-lock.json
+# Vendored agent skills (installed verbatim from upstream)
+.opencode/skills
