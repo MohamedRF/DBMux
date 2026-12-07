@@ -14,6 +14,13 @@ import {
 import { renderDashboard } from "./dashboard.js";
 import { createTimeline, hasRequestTimeline } from "./timeline.js";
 import { formatDateTime } from "./format.js";
+import { buildCommands, filterCommands, moveSelection } from "./palette.js";
+import {
+  clampStep,
+  nextStep,
+  previousStep,
+  validateStepFields,
+} from "./wizard.js";
 import { confirmAction } from "./confirm.js";
 const SESSION_KEY = "dbmux.admin.session";
 const SESSION_NAME_KEY = "dbmux.admin.name";
@@ -145,12 +152,14 @@ function showLogin() {
   $("authentication").hidden = false;
   $("logout").hidden = true;
   $("sessionState").hidden = true;
+  if ($("openPalette")) $("openPalette").hidden = true;
 }
 function showWorkspace() {
   $("authentication").hidden = true;
   $("workspace").hidden = false;
   $("logout").hidden = false;
   $("sessionState").hidden = false;
+  if ($("openPalette")) $("openPalette").hidden = false;
   $("sessionName").textContent = adminName || "Administrator";
 }
 function endSession() {
@@ -291,12 +300,18 @@ async function refresh() {
       a.append(
         button("Copy connection ID", () => copyText(c.id, null, report)),
         button("Test", async () => {
-          const result = await api("/connections/" + c.id + "/test", "POST");
-          report(
-            result.connected
-              ? `${c.name} connected successfully${Number.isFinite(result.latencyMs) ? ` in ${Math.round(result.latencyMs)} ms` : ""}.`
-              : "Connection test did not confirm connectivity.",
-          );
+          try {
+            const result = await api("/connections/" + c.id + "/test", "POST");
+            report(
+              result.connected
+                ? `${c.name} connected successfully${Number.isFinite(result.latencyMs) ? ` in ${Math.round(result.latencyMs)} ms` : ""}.`
+                : "Connection test did not confirm connectivity.",
+            );
+          } finally {
+            // The server records every test result; re-render so the badge
+            // flips immediately instead of going stale until a reload.
+            await refresh();
+          }
         }),
         button(c.enabled ? "Disable MCP" : "Enable MCP", async () => {
           await api("/connections/" + c.id, "PUT", { enabled: !c.enabled });
@@ -306,6 +321,7 @@ async function refresh() {
           editing = true;
           const f = $("connectionForm");
           f.reset();
+          setWizardStep(0);
           $("connectionHeading").textContent = "Edit connection: " + c.name;
           f.elements.id.value = c.id;
           f.elements.id.readOnly = true;
@@ -611,6 +627,12 @@ $("connectionForm").onsubmit = async (e) => {
     report("Connection saved. Test before enabling MCP.");
     await refresh();
   } catch (error) {
+    // A failed submit can name a field on an earlier wizard step; bring that
+    // step back into view so the inline error is actually visible.
+    const field = fieldNameForPath(error.issues?.[0]?.path);
+    const control = field ? e.target.elements[field] : null;
+    const stepElement = control?.closest?.("[data-wizard-step]");
+    if (stepElement) setWizardStep(wizardStepElements().indexOf(stepElement));
     showFieldErrors(e.target, error.issues);
     report(error);
   }
@@ -622,6 +644,7 @@ for (const eventName of ["input", "change"])
 $("resetConnection").onclick = () => {
   editing = false;
   $("connectionForm").reset();
+  setWizardStep(0);
   $("connectionForm").elements.id.readOnly = false;
   $("connectionHeading").textContent = "Add a connection";
   connectionPermissions.set(grant("read-only"));
@@ -843,6 +866,253 @@ $("connectionForm").elements.engine.onchange = () => {
   updateEngineFields();
 };
 updateEngineFields();
+
+/* ------------------------------------------------------------------ */
+/* Connection wizard: details -> access & safeguards -> review.        */
+/* The form keeps one DOM subtree (so FormData and permissionEditors   */
+/* are untouched); only step visibility and progress are managed here. */
+/* ------------------------------------------------------------------ */
+let wizardStep = 0;
+function wizardStepElements() {
+  return [...$("connectionForm").querySelectorAll("[data-wizard-step]")];
+}
+function setWizardStep(step) {
+  const steps = wizardStepElements();
+  if (!steps.length) return;
+  wizardStep = clampStep(Number.isInteger(step) ? step : 0, steps.length);
+  steps.forEach((element, index) => {
+    element.hidden = index !== wizardStep;
+  });
+  document.querySelectorAll("[data-wizard-goto]").forEach((tab) => {
+    const target = Number(tab.dataset.wizardGoto);
+    if (target === wizardStep) tab.setAttribute("aria-current", "step");
+    else tab.removeAttribute("aria-current");
+    tab.classList.toggle("is-complete", target < wizardStep);
+    // Later steps unlock by validating forward, never by skipping ahead.
+    tab.disabled = target > wizardStep;
+  });
+  if ($("wizardBack")) $("wizardBack").disabled = wizardStep === 0;
+  if ($("wizardNext")) $("wizardNext").hidden = wizardStep === steps.length - 1;
+  if ($("connectionSubmitRow"))
+    $("connectionSubmitRow").hidden = wizardStep !== steps.length - 1;
+}
+function advanceWizard() {
+  const stepElement = wizardStepElements()[wizardStep];
+  if (!stepElement) return false;
+  const results = [
+    ...stepElement.querySelectorAll("input, select, textarea"),
+  ].map((control) => ({
+    name: control.name || control.id,
+    control,
+    skipped: Boolean(
+      control.disabled ||
+      control.closest("label")?.hidden ||
+      control.closest("[hidden]"),
+    ),
+    // checkValidity throws for a pattern attribute Chrome cannot compile
+    // in Unicode mode; the server validates the ID format authoritatively.
+    valid: (() => {
+      try {
+        return control.checkValidity();
+      } catch {
+        return true;
+      }
+    })(),
+  }));
+  const { valid, firstInvalid } = validateStepFields(results);
+  if (!valid) {
+    const failed = results.find((entry) => entry.name === firstInvalid);
+    failed?.control.reportValidity();
+    failed?.control.focus();
+    return false;
+  }
+  setWizardStep(nextStep(wizardStep, wizardStepElements().length));
+  const nextElement = wizardStepElements()[wizardStep];
+  nextElement
+    ?.querySelector("input:not([disabled]), select, textarea")
+    ?.focus();
+  return true;
+}
+$("wizardNext")?.addEventListener("click", advanceWizard);
+$("wizardBack")?.addEventListener("click", () =>
+  setWizardStep(previousStep(wizardStep, wizardStepElements().length)),
+);
+document.querySelectorAll("[data-wizard-goto]").forEach((tab) =>
+  tab.addEventListener("click", () => {
+    const target = Number(tab.dataset.wizardGoto);
+    if (target < wizardStep) setWizardStep(target);
+  }),
+);
+$("connectionForm").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return;
+  if (event.target instanceof HTMLTextAreaElement) return;
+  const steps = wizardStepElements();
+  if (
+    event.target.closest?.("[data-wizard-step]") &&
+    wizardStep < steps.length - 1
+  ) {
+    event.preventDefault();
+    advanceWizard();
+  }
+});
+setWizardStep(0);
+
+/* ------------------------------------------------------------------ */
+/* Quick find (Ctrl/Cmd+K): jump to a page, then edit a connection or  */
+/* token by reusing the exact buttons the lists already render.       */
+/* ------------------------------------------------------------------ */
+let paletteIndex = 0;
+let paletteCommands = [];
+let paletteReturnFocus = null;
+function renderPalette() {
+  const input = $("paletteInput");
+  const list = $("paletteList");
+  if (!input || !list) return;
+  paletteCommands = filterCommands(
+    buildCommands({
+      connections: cachedConnections,
+      tokens: cachedTokens,
+    }),
+    input.value,
+  );
+  if (!paletteCommands.length) paletteIndex = -1;
+  else
+    paletteIndex = Math.min(
+      Math.max(paletteIndex, 0),
+      paletteCommands.length - 1,
+    );
+  list.replaceChildren(
+    ...paletteCommands.map((command, index) => {
+      const item = document.createElement("li");
+      const choice = document.createElement("button");
+      choice.type = "button";
+      choice.className =
+        "palette-item" + (index === paletteIndex ? " is-selected" : "");
+      choice.setAttribute("role", "option");
+      choice.id = `palette-option-${index}`;
+      choice.setAttribute("aria-selected", String(index === paletteIndex));
+      const label = document.createElement("strong");
+      label.textContent = command.label;
+      const hint = document.createElement("small");
+      hint.textContent = command.hint;
+      choice.append(label, hint);
+      choice.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        runPaletteCommand(command);
+      });
+      item.append(choice);
+      return item;
+    }),
+  );
+  if (!paletteCommands.length) {
+    const empty = document.createElement("li");
+    empty.className = "palette-empty";
+    empty.textContent = "No matches.";
+    list.append(empty);
+  } else {
+    list.children[paletteIndex]?.scrollIntoView({ block: "nearest" });
+  }
+  input.setAttribute(
+    "aria-activedescendant",
+    paletteIndex >= 0 ? `palette-option-${paletteIndex}` : "",
+  );
+}
+function openPalette() {
+  if ($("workspace").hidden || !$("palette")) return;
+  paletteReturnFocus = document.activeElement;
+  paletteIndex = 0;
+  $("palette").hidden = false;
+  $("paletteInput").value = "";
+  renderPalette();
+  $("paletteInput").focus();
+}
+function closePalette() {
+  if ($("palette")) $("palette").hidden = true;
+  if (paletteReturnFocus instanceof HTMLElement)
+    paletteReturnFocus.focus({ preventScroll: true });
+  paletteReturnFocus = null;
+}
+function clickListButton(listId, text, label) {
+  const card = [...$(listId).children].find(
+    (entry) =>
+      !entry.hidden && entry.firstElementChild?.textContent.includes(text),
+  );
+  if (!card) return false;
+  card.scrollIntoView({ behavior: "smooth", block: "center" });
+  [...card.querySelectorAll("button")]
+    .find((entry) => entry.textContent === label)
+    ?.click();
+  return true;
+}
+function runPaletteCommand(command) {
+  closePalette();
+  if (command.kind === "page") {
+    openPage(command.page);
+  } else if (command.kind === "connection") {
+    const connection = cachedConnections.find(
+      (entry) => entry.id === command.connectionId,
+    );
+    openPage("connections");
+    $("connectionSearch").value = "";
+    $("connectionSearch").dispatchEvent(new Event("input"));
+    if (connection)
+      clickListButton("connectionList", connection.name, "Edit policy");
+  } else if (command.kind === "token") {
+    const token = cachedTokens.find((entry) => entry.id === command.tokenId);
+    openPage("tokens");
+    $("tokenSearch").value = "";
+    $("tokenStatus").value = "all";
+    $("tokenSearch").dispatchEvent(new Event("input"));
+    $("tokenStatus").dispatchEvent(new Event("input"));
+    if (token) clickListButton("tokenList", token.name, "Edit token");
+  }
+}
+$("openPalette")?.addEventListener("click", openPalette);
+document
+  .querySelectorAll("[data-palette-close]")
+  .forEach((element) => element.addEventListener("click", closePalette));
+$("paletteInput")?.addEventListener("input", () => {
+  paletteIndex = 0;
+  renderPalette();
+});
+$("paletteInput")?.addEventListener("keydown", (event) => {
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    paletteIndex = moveSelection(
+      paletteIndex,
+      event.key === "ArrowDown" ? 1 : -1,
+      paletteCommands.length,
+    );
+    renderPalette();
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+    const command = paletteCommands[paletteIndex];
+    if (command) runPaletteCommand(command);
+  }
+});
+document.addEventListener("keydown", (event) => {
+  if (
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    event.key.toLowerCase() === "k"
+  ) {
+    if ($("workspace").hidden || !$("palette")) return;
+    event.preventDefault();
+    if ($("palette").hidden) openPalette();
+    else closePalette();
+  }
+});
+
+function updateActivityFilterCount() {
+  const badge = $("activityFilterCount");
+  if (!badge) return;
+  const count = [...new FormData($("activityForm")).values()].filter((value) =>
+    String(value).trim(),
+  ).length;
+  badge.textContent = count ? String(count) : "";
+  badge.hidden = !count;
+}
+
 api("/setup")
   .then((value) => {
     setup = value.setupRequired;
@@ -1008,6 +1278,7 @@ $("activityForm").onsubmit = async (event) => {
         );
     activityFilters = query;
     activityOffset = 0;
+    updateActivityFilterCount();
     await loadActivity();
   } catch (error) {
     report(error);
@@ -1050,6 +1321,7 @@ $("clearActivityFilters").onclick = () => {
   $("activityForm").reset();
   activityFilters = new URLSearchParams();
   activityOffset = 0;
+  updateActivityFilterCount();
   loadActivity().catch(report);
 };
 $("downloadActivity").onclick = async () => {
@@ -1286,6 +1558,8 @@ function clearPrivateViews() {
   ])
     $(id).replaceChildren();
   $("connectionForm").reset();
+  setWizardStep(0);
+  updateActivityFilterCount();
   connectionPermissions.set(grant("read-only"));
   resetToken();
   $("downloadHistory").disabled = true;

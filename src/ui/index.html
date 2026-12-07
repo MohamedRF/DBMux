@@ -40,6 +40,10 @@
         <circle cx="12" cy="12" r="9" />
         <path d="M12 7.5V12l3 2" />
       </symbol>
+      <symbol id="i-search" viewBox="0 0 24 24">
+        <circle cx="11" cy="11" r="7" />
+        <path d="m20 20-3.8-3.8" />
+      </symbol>
       <symbol id="i-install" viewBox="0 0 24 24">
         <path d="M12 3v11" />
         <path d="m8 10.5 4 4 4-4" />
@@ -67,7 +71,7 @@
       <symbol id="i-sun" viewBox="0 0 24 24">
         <circle cx="12" cy="12" r="4" />
         <path
-          d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"
+          d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4-1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"
         />
       </symbol>
       <symbol id="i-moon" viewBox="0 0 24 24">
@@ -86,6 +90,17 @@
       </a>
       <span class="header-tagline">Development database gateway</span>
       <div class="header-actions">
+        <button
+          id="openPalette"
+          class="palette-trigger"
+          type="button"
+          title="Quick find (Ctrl+K)"
+          hidden
+        >
+          <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
+          <span class="palette-trigger-label">Quick find</span>
+          <kbd aria-hidden="true">Ctrl K</kbd>
+        </button>
         <div class="theme-switch" role="group" aria-label="Colour theme">
           <button
             type="button"
@@ -140,6 +155,12 @@
             Database passwords stay encrypted on this server. Developers receive
             scoped, revocable MCP tokens.
           </p>
+          <ol class="auth-journey" aria-label="Getting started">
+            <li><strong>1</strong> Save a connection</li>
+            <li><strong>2</strong> Test it</li>
+            <li><strong>3</strong> Enable MCP</li>
+            <li><strong>4</strong> Issue a token</li>
+          </ol>
           <ul class="auth-points">
             <li>
               <svg class="icon" aria-hidden="true">
@@ -227,8 +248,8 @@
         </div>
       </section>
 
-      <div id="workspace" hidden>
-        <nav aria-label="Workspace">
+      <div id="workspace" class="workspace-layout" hidden>
+        <nav class="workspace-nav" aria-label="Workspace">
           <p class="nav-heading">Workspace</p>
           <button
             data-page="dashboard"
@@ -259,23 +280,16 @@
             <svg class="icon" aria-hidden="true"><use href="#i-tokens" /></svg>
             <span>MCP access</span>
           </button>
+          <p class="nav-heading nav-heading-spaced">Investigate</p>
           <button
             data-page="activity"
-            title="Activity logs (Alt+4)"
+            title="Investigation (Alt+4)"
             aria-keyshortcuts="Alt+4"
           >
             <svg class="icon" aria-hidden="true">
               <use href="#i-activity" />
             </svg>
-            <span>Activity logs</span>
-          </button>
-          <button
-            data-page="audit"
-            title="Database history (Alt+5)"
-            aria-keyshortcuts="Alt+5"
-          >
-            <svg class="icon" aria-hidden="true"><use href="#i-audit" /></svg>
-            <span>Database history</span>
+            <span>Investigation</span>
           </button>
           <button
             data-page="installation"
@@ -291,679 +305,934 @@
             <span>Documentation</span>
             <span class="nav-external" aria-hidden="true">↗</span>
           </a>
+          <p class="nav-copy">
+            Tip: press <kbd>Ctrl</kbd>+<kbd>K</kbd> anywhere to jump to a
+            connection, token or page.
+          </p>
         </nav>
 
-        <div
-          id="workspaceOverview"
-          class="overview"
-          aria-label="Workspace overview"
-        >
-          <div class="stat">
-            <p class="stat-label">Connections</p>
-            <p class="stat-value"><span id="connectionCount">0</span></p>
-            <p class="stat-note">Configured database targets</p>
+        <div class="workspace-main">
+          <div
+            id="workspaceOverview"
+            class="overview"
+            aria-label="Workspace overview"
+          >
+            <div class="stat">
+              <p class="stat-label">Connections</p>
+              <p class="stat-value"><span id="connectionCount">0</span></p>
+              <p class="stat-note">Configured database targets</p>
+            </div>
+            <div class="stat">
+              <p class="stat-label">MCP enabled</p>
+              <p class="stat-value"><span id="enabledCount">0</span></p>
+              <p class="stat-note">Exposed to developer tokens</p>
+            </div>
+            <div class="stat">
+              <p class="stat-label">Active tokens</p>
+              <p class="stat-value"><span id="tokenCount">0</span></p>
+              <p class="stat-note">Unrevoked and unexpired</p>
+            </div>
           </div>
-          <div class="stat">
-            <p class="stat-label">MCP enabled</p>
-            <p class="stat-value"><span id="enabledCount">0</span></p>
-            <p class="stat-note">Exposed to developer tokens</p>
-          </div>
-          <div class="stat">
-            <p class="stat-label">Active tokens</p>
-            <p class="stat-value"><span id="tokenCount">0</span></p>
-            <p class="stat-note">Unrevoked and unexpired</p>
-          </div>
-        </div>
 
-        <section id="dashboard" class="page">
-          <header class="page-head">
-            <div class="page-head-text">
-              <h1>Gateway dashboard</h1>
-              <p>
-                Review activity, access expiry and the last recorded connection
-                tests.
-              </p>
-            </div>
-            <div class="page-head-actions">
-              <button id="refreshDashboard" class="secondary" type="button">
-                Refresh dashboard
-              </button>
-            </div>
-          </header>
-          <div class="toolbar">
-            <p id="dashboardSummary" role="status">
-              Sign in to load your dashboard.
-            </p>
-          </div>
-          <div id="dashboardContent"></div>
-        </section>
-
-        <section id="connections" class="page" hidden>
-          <header class="page-head">
-            <div class="page-head-text">
-              <h1>Connections</h1>
-              <p>
-                Use dedicated application accounts on development databases.
-              </p>
-            </div>
-          </header>
-          <div class="callout">
-            Get started: save a connection → test connectivity → enable MCP →
-            issue a developer token. Badges show the last recorded test: green =
-            passed, red = failed (with the ORA/SQLSTATE code), grey = not tested
-            yet.
-            <a
-              href="/guide.html#administrators"
-              target="_blank"
-              rel="noreferrer"
-              >Follow the setup guide ↗</a
-            >
-          </div>
-          <label class="field field-search"
-            ><span>Find a connection</span
-            ><input
-              id="connectionSearch"
-              type="search"
-              placeholder="Name, engine or connection ID"
-          /></label>
-          <div id="connectionList"></div>
-          <h2 id="connectionHeading">Add a connection</h2>
-          <form id="connectionForm">
-            <fieldset>
-              <legend>Connection details</legend>
-              <div class="form-grid">
-                <label class="field"
-                  ><span>Connection ID</span
-                  ><input
-                    name="id"
-                    required
-                    maxlength="64"
-                    pattern="[a-zA-Z0-9_-]+"
-                    placeholder="project-dev"
-                /></label>
-                <label class="field"
-                  ><span>Name</span><input name="name" required
-                /></label>
-                <label class="field"
-                  ><span>Engine</span
-                  ><select name="engine">
-                    <option value="oracle">Oracle</option>
-                    <option value="postgres">PostgreSQL</option>
-                  </select></label
-                >
-                <label class="field"
-                  ><span>Host</span><input name="host" required
-                /></label>
-                <label class="field"
-                  ><span>Port</span
-                  ><input
-                    name="port"
-                    type="number"
-                    value="1521"
-                    min="1"
-                    max="65535"
-                    required
-                /></label>
-                <label class="field"
-                  ><span>Service / database</span
-                  ><input
-                    name="database"
-                    required
-                    placeholder="ORCLPDB1 or devdb"
-                  /><span class="field-hint"
-                    >Oracle: the <strong>service name</strong> (most 12c+
-                    installs) or, with SID mode, the instance SID. PostgreSQL:
-                    the database name.</span
-                  ></label
-                >
-                <label class="field"
-                  ><span>Username</span
-                  ><input name="username" required autocomplete="off"
-                /></label>
-                <label class="field"
-                  ><span>Password (leave empty when editing)</span
-                  ><input
-                    name="password"
-                    type="password"
-                    autocomplete="new-password"
-                /></label>
+          <section id="dashboard" class="page">
+            <header class="page-head">
+              <div class="page-head-text">
+                <h1>Gateway dashboard</h1>
+                <p>
+                  Review activity, access expiry and the last recorded
+                  connection tests.
+                </p>
               </div>
-            </fieldset>
-            <fieldset>
-              <legend>Engine &amp; pool settings</legend>
-              <div class="form-grid">
-                <label class="field"
-                  ><span>Custom Oracle connect string</span
+              <div class="page-head-actions">
+                <button class="secondary" type="button" data-page="connections">
+                  Add a connection
+                </button>
+                <button class="secondary" type="button" data-page="tokens">
+                  New token
+                </button>
+                <button id="refreshDashboard" class="primary" type="button">
+                  Refresh dashboard
+                </button>
+              </div>
+            </header>
+            <div class="toolbar">
+              <p id="dashboardSummary" role="status">
+                Sign in to load your dashboard.
+              </p>
+            </div>
+            <div id="dashboardContent"></div>
+          </section>
+
+          <section id="connections" class="page" hidden>
+            <header class="page-head">
+              <div class="page-head-text">
+                <h1>Connections</h1>
+                <p>
+                  Use dedicated application accounts on development databases.
+                </p>
+              </div>
+            </header>
+            <div class="callout journey-callout">
+              <ol class="journey" aria-label="Connection setup steps">
+                <li><strong>1</strong> Save a connection</li>
+                <li><strong>2</strong> Test connectivity</li>
+                <li><strong>3</strong> Enable MCP</li>
+                <li><strong>4</strong> Issue a developer token</li>
+              </ol>
+              <p>
+                Badges show the last recorded test: green = passed, red = failed
+                (with the ORA/SQLSTATE code), grey = not tested yet.
+                <a
+                  href="/guide.html#administrators"
+                  target="_blank"
+                  rel="noreferrer"
+                  >Follow the setup guide ↗</a
+                >
+              </p>
+            </div>
+            <div class="master-detail">
+              <div class="md-list">
+                <label class="field field-search"
+                  ><span>Find a connection</span
                   ><input
-                    name="connectString"
-                    placeholder="host:1521/SERVICE_NAME or (DESCRIPTION=...)"
-                  /><span class="field-hint"
-                    >Leave empty to build one from host, port, service /
-                    instance SID or full TNS <code>DESCRIPTION</code>. >Checked
-                    connectivity before saving is recommended.</span
-                  ></label
-                >
-                <label class="checkbox"
-                  ><input name="sid" type="checkbox" /><span
-                    >Oracle SID mode (instance SID instead of service
-                    name)</span
-                  ></label
-                >
-                <label class="checkbox"
-                  ><input name="ssl" type="checkbox" /><span
-                    >PostgreSQL TLS (certificate verified)</span
-                  ></label
-                >
-                <label class="field ssl-ca" hidden
-                  ><span>PostgreSQL TLS CA certificate (PEM)</span
-                  ><textarea
-                    name="sslCa"
-                    rows="4"
-                    spellcheck="false"
-                    autocomplete="off"
-                    placeholder="-----BEGIN CERTIFICATE-----
+                    id="connectionSearch"
+                    type="search"
+                    placeholder="Name, engine or connection ID"
+                /></label>
+                <div id="connectionList"></div>
+              </div>
+              <div class="md-detail">
+                <h2 id="connectionHeading">Add a connection</h2>
+                <form id="connectionForm" class="wizard">
+                  <ol class="wizard-steps" aria-label="Connection steps">
+                    <li>
+                      <button
+                        type="button"
+                        class="wizard-step-btn"
+                        data-wizard-goto="0"
+                        aria-current="step"
+                      >
+                        <span class="wizard-step-num" aria-hidden="true"
+                          >1</span
+                        >
+                        Connection details
+                      </button>
+                    </li>
+                    <li>
+                      <button
+                        type="button"
+                        class="wizard-step-btn"
+                        data-wizard-goto="1"
+                        disabled
+                      >
+                        <span class="wizard-step-num" aria-hidden="true"
+                          >2</span
+                        >
+                        Access &amp; safeguards
+                      </button>
+                    </li>
+                    <li>
+                      <button
+                        type="button"
+                        class="wizard-step-btn"
+                        data-wizard-goto="2"
+                        disabled
+                      >
+                        <span class="wizard-step-num" aria-hidden="true"
+                          >3</span
+                        >
+                        Review &amp; save
+                      </button>
+                    </li>
+                  </ol>
+                  <div data-wizard-step="0">
+                    <fieldset>
+                      <legend>Connection details</legend>
+                      <div class="form-grid">
+                        <label class="field"
+                          ><span>Connection ID</span
+                          ><input
+                            name="id"
+                            required
+                            maxlength="64"
+                            pattern="[a-zA-Z0-9_-]+"
+                            placeholder="project-dev"
+                        /></label>
+                        <label class="field"
+                          ><span>Name</span><input name="name" required
+                        /></label>
+                        <label class="field"
+                          ><span>Engine</span
+                          ><select name="engine">
+                            <option value="oracle">Oracle</option>
+                            <option value="postgres">PostgreSQL</option>
+                          </select></label
+                        >
+                        <label class="field"
+                          ><span>Host</span><input name="host" required
+                        /></label>
+                        <label class="field"
+                          ><span>Port</span
+                          ><input
+                            name="port"
+                            type="number"
+                            value="1521"
+                            min="1"
+                            max="65535"
+                            required
+                        /></label>
+                        <label class="field"
+                          ><span>Service / database</span
+                          ><input
+                            name="database"
+                            required
+                            placeholder="ORCLPDB1 or devdb"
+                          /><span class="field-hint"
+                            >Oracle: the <strong>service name</strong> (most
+                            12c+ installs) or, with SID mode, the instance SID.
+                            PostgreSQL: the database name.</span
+                          ></label
+                        >
+                        <label class="field"
+                          ><span>Username</span
+                          ><input name="username" required autocomplete="off"
+                        /></label>
+                        <label class="field"
+                          ><span>Password (leave empty when editing)</span
+                          ><input
+                            name="password"
+                            type="password"
+                            autocomplete="new-password"
+                        /></label>
+                      </div>
+                    </fieldset>
+                    <fieldset>
+                      <legend>Engine &amp; pool settings</legend>
+                      <div class="form-grid">
+                        <label class="field"
+                          ><span>Custom Oracle connect string</span
+                          ><input
+                            name="connectString"
+                            placeholder="host:1521/SERVICE_NAME or (DESCRIPTION=...)"
+                          /><span class="field-hint"
+                            >Leave empty to build one from host, port, service /
+                            instance SID or full TNS <code>DESCRIPTION</code>.
+                            Checked connectivity before saving is
+                            recommended.</span
+                          ></label
+                        >
+                        <label class="checkbox"
+                          ><input name="sid" type="checkbox" /><span
+                            >Oracle SID mode (instance SID instead of service
+                            name)</span
+                          ></label
+                        >
+                        <label class="checkbox"
+                          ><input name="ssl" type="checkbox" /><span
+                            >PostgreSQL TLS (certificate verified)</span
+                          ></label
+                        >
+                        <label class="field ssl-ca" hidden
+                          ><span>PostgreSQL TLS CA certificate (PEM)</span
+                          ><textarea
+                            name="sslCa"
+                            rows="4"
+                            spellcheck="false"
+                            autocomplete="off"
+                            placeholder="-----BEGIN CERTIFICATE-----
 ...
 -----END CERTIFICATE-----"
-                  ></textarea
-                  ><span class="field-hint"
-                    >Optional PEM for a private certificate authority. Leave
-                    empty to use the system trust store.</span
-                  ></label
-                >
-                <label class="field"
-                  ><span>Pool minimum</span
-                  ><input
-                    name="poolMin"
-                    type="number"
-                    min="0"
-                    max="20"
-                    value="0"
-                /></label>
-                <label class="field"
-                  ><span>Pool maximum</span
-                  ><input
-                    name="poolMax"
-                    type="number"
-                    min="1"
-                    max="50"
-                    value="5"
-                /></label>
-              </div>
-            </fieldset>
-            <details class="form-section" open>
-              <summary>Access &amp; safeguards</summary>
-              <div class="form-grid">
-                <label class="field"
-                  ><span>Allowed schemas, comma-separated</span
-                  ><input
-                    name="schemas"
-                    required
-                    placeholder="APPLICATION_DEV or public"
-                /></label>
-                <label class="field"
-                  ><span>Permission preset</span
-                  ><select name="access">
-                    <option value="read-only">Read Only</option>
-                    <option value="development-write">Development Write</option>
-                    <option value="full-development">Full Development</option>
-                    <option value="custom">Custom permission flags</option>
-                  </select></label
-                >
-                <fieldset class="permission-fieldset">
-                  <legend>Connection permission grants</legend>
-                  <div id="connectionPermissions" class="permission-grid"></div>
-                </fieldset>
-                <label class="checkbox"
-                  ><input name="enabled" type="checkbox" /><span
-                    >Enable MCP</span
-                  ></label
-                >
-                <details class="form-section form-section-advanced">
-                  <summary>Advanced safeguards</summary>
-                  <div class="form-grid">
-                    <label class="field"
-                      ><span>Additional protected schemas, comma-separated</span
-                      ><input name="protectedSchemas"
-                    /></label>
-                    <label class="checkbox"
-                      ><input
-                        name="requireWhereForUpdate"
-                        type="checkbox"
-                        checked
-                      /><span>Require WHERE for UPDATE</span></label
-                    >
-                    <label class="checkbox"
-                      ><input
-                        name="requireWhereForDelete"
-                        type="checkbox"
-                        checked
-                      /><span>Require WHERE for DELETE</span></label
-                    >
-                    <label class="field"
-                      ><span>Disabled tool names, comma-separated</span
-                      ><input name="disabledTools"
-                    /></label>
-                    <label class="field"
-                      ><span>Blocked tables, comma-separated</span
-                      ><input name="blockedTables"
-                    /></label>
-                    <label class="field"
-                      ><span>Blocked columns, comma-separated</span
-                      ><input name="blockedColumns"
-                    /></label>
+                          ></textarea
+                          ><span class="field-hint"
+                            >Optional PEM for a private certificate authority.
+                            Leave empty to use the system trust store.</span
+                          ></label
+                        >
+                        <label class="field"
+                          ><span>Pool minimum</span
+                          ><input
+                            name="poolMin"
+                            type="number"
+                            min="0"
+                            max="20"
+                            value="0"
+                        /></label>
+                        <label class="field"
+                          ><span>Pool maximum</span
+                          ><input
+                            name="poolMax"
+                            type="number"
+                            min="1"
+                            max="50"
+                            value="5"
+                        /></label>
+                      </div>
+                    </fieldset>
                   </div>
-                </details>
+                  <div data-wizard-step="1" hidden>
+                    <details class="form-section" open>
+                      <summary>Access &amp; safeguards</summary>
+                      <div class="form-grid">
+                        <label class="field"
+                          ><span>Allowed schemas, comma-separated</span
+                          ><input
+                            name="schemas"
+                            required
+                            placeholder="APPLICATION_DEV or public"
+                        /></label>
+                        <label class="field"
+                          ><span>Permission preset</span
+                          ><select name="access">
+                            <option value="read-only">Read Only</option>
+                            <option value="development-write">
+                              Development Write
+                            </option>
+                            <option value="full-development">
+                              Full Development
+                            </option>
+                            <option value="custom">
+                              Custom permission flags
+                            </option>
+                          </select></label
+                        >
+                        <fieldset class="permission-fieldset">
+                          <legend>Connection permission grants</legend>
+                          <div
+                            id="connectionPermissions"
+                            class="permission-grid"
+                          ></div>
+                        </fieldset>
+                        <label class="checkbox"
+                          ><input name="enabled" type="checkbox" /><span
+                            >Enable MCP</span
+                          ></label
+                        >
+                        <details class="form-section form-section-advanced">
+                          <summary>Advanced safeguards</summary>
+                          <div class="form-grid">
+                            <label class="field"
+                              ><span
+                                >Additional protected schemas,
+                                comma-separated</span
+                              ><input name="protectedSchemas"
+                            /></label>
+                            <label class="checkbox"
+                              ><input
+                                name="requireWhereForUpdate"
+                                type="checkbox"
+                                checked
+                              /><span>Require WHERE for UPDATE</span></label
+                            >
+                            <label class="checkbox"
+                              ><input
+                                name="requireWhereForDelete"
+                                type="checkbox"
+                                checked
+                              /><span>Require WHERE for DELETE</span></label
+                            >
+                            <label class="field"
+                              ><span>Disabled tool names, comma-separated</span
+                              ><input name="disabledTools"
+                            /></label>
+                            <label class="field"
+                              ><span>Blocked tables, comma-separated</span
+                              ><input name="blockedTables"
+                            /></label>
+                            <label class="field"
+                              ><span>Blocked columns, comma-separated</span
+                              ><input name="blockedColumns"
+                            /></label>
+                          </div>
+                        </details>
+                      </div>
+                    </details>
+                  </div>
+                  <div data-wizard-step="2" hidden>
+                    <div class="wizard-review">
+                      <h3>Review before saving</h3>
+                      <ol class="review-checklist">
+                        <li>
+                          <strong>Details</strong> — host, port, service or
+                          database, and the dedicated application account.
+                        </li>
+                        <li>
+                          <strong>Access</strong> — allowed schemas and the
+                          minimum permission preset. Start with Read Only.
+                        </li>
+                        <li>
+                          <strong>After saving</strong> — run Test, then enable
+                          MCP, then issue a developer token from MCP access.
+                        </li>
+                      </ol>
+                      <p class="form-note">
+                        After saving, test the connection, then enable MCP.
+                        Stored passwords are never returned. When editing a
+                        custom Oracle connect string, re-enter it to replace it;
+                        leave it blank to keep the saved value.
+                      </p>
+                    </div>
+                  </div>
+                  <div class="wizard-nav">
+                    <button
+                      id="wizardBack"
+                      class="secondary"
+                      type="button"
+                      disabled
+                    >
+                      Back
+                    </button>
+                    <div id="connectionSubmitRow" class="form-actions" hidden>
+                      <button class="primary" type="submit">
+                        Save connection
+                      </button>
+                      <button
+                        id="resetConnection"
+                        class="secondary"
+                        type="button"
+                      >
+                        New connection
+                      </button>
+                    </div>
+                    <button id="wizardNext" class="primary" type="button">
+                      Continue
+                    </button>
+                  </div>
+                </form>
               </div>
-            </details>
-            <div class="form-actions form-actions-sticky">
-              <button class="primary" type="submit">Save connection</button>
-              <button id="resetConnection" class="secondary" type="button">
-                New connection
-              </button>
             </div>
-          </form>
-          <p class="form-note">
-            After saving, test the connection, then enable MCP. Stored passwords
-            are never returned. When editing a custom Oracle connect string,
-            re-enter it to replace it; leave it blank to keep the saved value.
-          </p>
-        </section>
+          </section>
 
-        <section id="tokens" class="page" hidden>
-          <header class="page-head">
-            <div class="page-head-text">
-              <h1>Developer tokens</h1>
-              <p>
-                Create one token per developer. Tokens appear once; revocation
-                does not change database passwords. Edit active tokens to update
-                access. Revoke a token before deleting it; activity logs are
-                retained.
-              </p>
-            </div>
-          </header>
-          <div class="toolbar">
-            <label class="field"
-              ><span>Find a token</span
-              ><input
-                id="tokenSearch"
-                type="search"
-                placeholder="Developer name or connection"
-            /></label>
-            <label class="field"
-              ><span>Status</span
-              ><select id="tokenStatus">
-                <option value="all">All tokens</option>
-                <option value="active">Active</option>
-                <option value="expired">Expired</option>
-                <option value="revoked">Revoked</option>
-              </select></label
-            >
-            <button id="removeInactiveTokens" class="secondary" type="button">
-              Remove inactive
-            </button>
-          </div>
-          <div id="tokenList"></div>
-          <h2 id="tokenHeading">Create a developer token</h2>
-          <form id="tokenForm">
-            <label class="field"
-              ><span>Developer / token name</span><input name="name" required
-            /></label>
-            <fieldset class="connection-picker">
-              <legend>Permitted connections</legend>
+          <section id="tokens" class="page" hidden>
+            <header class="page-head">
+              <div class="page-head-text">
+                <h1>Developer tokens</h1>
+                <p>
+                  Create one token per developer. Tokens appear once; revocation
+                  does not change database passwords. Edit active tokens to
+                  update access. Revoke a token before deleting it; activity
+                  logs are retained.
+                </p>
+              </div>
+            </header>
+            <div class="toolbar token-toolbar">
               <label class="field"
-                ><span>Find connections to grant</span
+                ><span>Find a token</span
                 ><input
-                  id="tokenConnectionSearch"
+                  id="tokenSearch"
                   type="search"
-                  placeholder="Connection name, engine or ID"
+                  placeholder="Developer name or connection"
               /></label>
-              <p id="tokenConnectionSummary" role="status">
-                Select at least one connection.
-              </p>
-              <div id="tokenConnectionPicker"></div>
-            </fieldset>
-            <label class="field"
-              ><span>Permission preset</span
-              ><select name="access">
-                <option value="read-only">Read Only</option>
-                <option value="development-write">Development Write</option>
-                <option value="full-development">Full Development</option>
-                <option value="custom">Custom permissions</option>
-              </select></label
-            >
-            <label class="field"
-              ><span>Expires in days</span
-              ><input name="days" type="number" value="90" min="1" max="365"
-            /></label>
-            <fieldset class="permission-fieldset">
-              <legend>Token permission grants</legend>
-              <div id="tokenPermissions" class="permission-grid"></div>
-            </fieldset>
-            <fieldset class="effective-preview">
-              <legend>Effective access preview</legend>
-              <p>
-                Grants intersect the selected connection’s permissions. Schema
-                and tool policies still apply. Disabled connections and routine
-                execution are unavailable.
-              </p>
-              <div id="tokenAccessPreview"></div>
-            </fieldset>
-            <div class="form-actions">
-              <button id="saveToken" class="primary" type="submit">
-                Create token
-              </button>
-              <button id="resetToken" class="secondary" type="button">
-                Cancel / new token
+              <label class="field"
+                ><span>Status</span
+                ><select id="tokenStatus">
+                  <option value="all">All tokens</option>
+                  <option value="active">Active</option>
+                  <option value="expired">Expired</option>
+                  <option value="revoked">Revoked</option>
+                </select></label
+              >
+              <button id="removeInactiveTokens" class="secondary" type="button">
+                Remove inactive
               </button>
             </div>
-          </form>
-          <p id="tokenEditNote" class="form-note">
-            Choose explicit connection access. Permissions also respect each
-            connection’s policy.
-          </p>
-          <div id="tokenReveal" class="callout token-reveal" hidden>
-            <h2>Your new token</h2>
-            <p>
-              Copy it now and deliver it privately to its owner. Leaving this
-              page clears it; it cannot be retrieved later.
-            </p>
-            <pre id="newToken" tabindex="-1"></pre>
-            <div class="form-actions">
-              <button id="copyToken" class="primary" disabled>
-                Copy token
-              </button>
-              <button id="dismissToken" class="secondary" type="button">
-                I finished — dismiss
-              </button>
+            <div class="master-detail">
+              <div class="md-list">
+                <div id="tokenList"></div>
+              </div>
+              <div class="md-detail">
+                <h2 id="tokenHeading">Create a developer token</h2>
+                <form id="tokenForm">
+                  <label class="field"
+                    ><span>Developer / token name</span
+                    ><input name="name" required
+                  /></label>
+                  <fieldset class="connection-picker">
+                    <legend>Permitted connections</legend>
+                    <label class="field"
+                      ><span>Find connections to grant</span
+                      ><input
+                        id="tokenConnectionSearch"
+                        type="search"
+                        placeholder="Connection name, engine or ID"
+                    /></label>
+                    <p id="tokenConnectionSummary" role="status">
+                      Select at least one connection.
+                    </p>
+                    <div id="tokenConnectionPicker"></div>
+                  </fieldset>
+                  <label class="field"
+                    ><span>Permission preset</span
+                    ><select name="access">
+                      <option value="read-only">Read Only</option>
+                      <option value="development-write">
+                        Development Write
+                      </option>
+                      <option value="full-development">Full Development</option>
+                      <option value="custom">Custom permissions</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    ><span>Expires in days</span
+                    ><input
+                      name="days"
+                      type="number"
+                      value="90"
+                      min="1"
+                      max="365"
+                  /></label>
+                  <fieldset class="permission-fieldset">
+                    <legend>Token permission grants</legend>
+                    <div id="tokenPermissions" class="permission-grid"></div>
+                  </fieldset>
+                  <fieldset class="effective-preview">
+                    <legend>Effective access preview</legend>
+                    <p>
+                      Grants intersect the selected connection’s permissions.
+                      Schema and tool policies still apply. Disabled connections
+                      and routine execution are unavailable.
+                    </p>
+                    <div id="tokenAccessPreview"></div>
+                  </fieldset>
+                  <div class="form-actions">
+                    <button id="saveToken" class="primary" type="submit">
+                      Create token
+                    </button>
+                    <button id="resetToken" class="secondary" type="button">
+                      Cancel / new token
+                    </button>
+                  </div>
+                </form>
+                <p id="tokenEditNote" class="form-note">
+                  Choose explicit connection access. Permissions also respect
+                  each connection’s policy.
+                </p>
+                <div id="tokenReveal" class="callout token-reveal" hidden>
+                  <h2>Your new token</h2>
+                  <p>
+                    Copy it now and deliver it privately to its owner. Leaving
+                    this page clears it; it cannot be retrieved later.
+                  </p>
+                  <pre id="newToken" tabindex="-1"></pre>
+                  <div class="form-actions">
+                    <button id="copyToken" class="primary" disabled>
+                      Copy token
+                    </button>
+                    <button id="dismissToken" class="secondary" type="button">
+                      I finished — dismiss
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
 
-        <section id="audit" class="page" hidden>
-          <header class="page-head">
-            <div class="page-head-text">
-              <h1>Database history</h1>
-              <p>
-                Inspect audited SQL operations and their outcomes. Use Activity
-                logs for caller and network details.
-              </p>
+          <section id="activity" class="page" hidden>
+            <header class="page-head">
+              <div class="page-head-text">
+                <h1>Investigation</h1>
+                <p>
+                  Review MCP requests, tool results and portal API access in one
+                  place, then drill into a request timeline or the audited SQL
+                  behind it. Caller names identify the token owner; the source
+                  is the direct peer address, which may be a proxy. Bodies,
+                  credentials and raw errors are excluded.
+                </p>
+              </div>
+            </header>
+            <div class="inv-tabs" role="group" aria-label="Investigation views">
+              <button
+                type="button"
+                class="inv-tab"
+                data-page="activity"
+                aria-current="page"
+              >
+                Activity
+              </button>
+              <button type="button" class="inv-tab" data-page="audit">
+                Database history
+              </button>
             </div>
-          </header>
-          <form id="auditForm">
-            <label class="field"
-              ><span>Connection</span
-              ><select name="connectionId" id="auditConnection" required>
-                <option value="">Choose a connection…</option>
-              </select></label
-            >
-            <button class="primary" type="submit">Load history</button>
-          </form>
-          <div class="audit-pager" role="group" aria-label="History pages">
-            <button id="auditPrevious" class="secondary" type="button" disabled>
-              Previous
-            </button>
-            <span id="auditPager" role="status">Offset 0</span>
-            <button id="auditNext" class="secondary" type="button" disabled>
-              Next
-            </button>
-          </div>
-          <label class="field field-search"
-            ><span>Filter loaded history</span
-            ><input id="auditSearch" placeholder="Project, branch, SQL, status"
-          /></label>
-          <div class="form-actions">
-            <button id="downloadAllHistory" class="secondary" type="button">
-              Download all connection history (NDJSON)
-            </button>
-            <button
-              id="downloadHistory"
-              class="secondary"
-              type="button"
-              disabled
-            >
-              Download loaded history (JSON)
-            </button>
-          </div>
-          <div id="auditList"></div>
-        </section>
-
-        <section id="activity" class="page" hidden>
-          <header class="page-head">
-            <div class="page-head-text">
-              <h1>Activity logs</h1>
-              <p>
-                Review MCP requests, tool results and portal API access. Caller
-                names identify the token owner; the source is the direct peer
-                address, which may be a proxy. Bodies, credentials and raw
-                errors are excluded.
-              </p>
+            <form id="activityForm">
+              <details class="filter-panel" open>
+                <summary>
+                  Filters
+                  <span
+                    id="activityFilterCount"
+                    class="filter-count"
+                    hidden
+                  ></span>
+                </summary>
+                <div class="filter-grid">
+                  <label class="field"
+                    ><span>Search activity</span
+                    ><input
+                      name="q"
+                      type="search"
+                      maxlength="200"
+                      placeholder="Caller, token ID, connection, tool or request ID"
+                  /></label>
+                  <label class="field"
+                    ><span>Type</span
+                    ><select name="kind">
+                      <option value="">All activity</option>
+                      <option value="tool">MCP tools</option>
+                      <option value="mcp">MCP requests</option>
+                      <option value="api">Portal API</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    ><span>Outcome</span
+                    ><select name="status">
+                      <option value="">All outcomes</option>
+                      <option>success</option>
+                      <option>error</option>
+                      <option>pending</option>
+                      <option>aborted</option>
+                    </select></label
+                  >
+                  <label class="field"
+                    ><span>Caller name</span
+                    ><input
+                      name="actor"
+                      placeholder="Exact developer or administrator name"
+                      maxlength="100"
+                  /></label>
+                  <label class="field"
+                    ><span>Token / caller ID</span
+                    ><input
+                      name="actorId"
+                      maxlength="100"
+                      placeholder="Exact token ID or admin"
+                  /></label>
+                  <label class="field"
+                    ><span>Connection</span
+                    ><input
+                      name="connectionId"
+                      list="connectionOptions"
+                      maxlength="64"
+                      placeholder="Connection ID"
+                  /></label>
+                  <label class="field"
+                    ><span>Tool / operation</span
+                    ><input
+                      name="operation"
+                      maxlength="100"
+                      placeholder="Exact tool name or API operation"
+                  /></label>
+                  <label class="field"
+                    ><span>From</span><input type="datetime-local" name="from"
+                  /></label>
+                  <label class="field"
+                    ><span>To</span><input type="datetime-local" name="to"
+                  /></label>
+                  <div
+                    class="activity-presets"
+                    role="group"
+                    aria-label="Quick filters"
+                  >
+                    <span class="activity-presets-label">Quick ranges</span>
+                    <button
+                      type="button"
+                      class="chip"
+                      data-activity-preset="hour"
+                    >
+                      Last hour
+                    </button>
+                    <button
+                      type="button"
+                      class="chip"
+                      data-activity-preset="today"
+                    >
+                      Today
+                    </button>
+                    <button
+                      type="button"
+                      class="chip"
+                      data-activity-preset="week"
+                    >
+                      Last 7 days
+                    </button>
+                    <button
+                      type="button"
+                      class="chip chip-quiet"
+                      id="clearActivityFilters"
+                    >
+                      Clear filters
+                    </button>
+                  </div>
+                </div>
+              </details>
+              <div class="form-actions">
+                <button class="primary" type="submit">Apply filters</button>
+              </div>
+            </form>
+            <div class="toolbar">
+              <p id="activitySummary" role="status">Load activity to begin.</p>
+              <button id="refreshActivity" class="secondary" type="button">
+                Refresh
+              </button>
+              <button id="downloadActivity" class="secondary" type="button">
+                Download all matching logs (NDJSON)
+              </button>
             </div>
-          </header>
-          <form id="activityForm">
-            <label class="field"
-              ><span>Search activity</span
-              ><input
-                name="q"
-                type="search"
-                maxlength="200"
-                placeholder="Caller, token ID, connection, tool or request ID"
-            /></label>
-            <label class="field"
-              ><span>Type</span
-              ><select name="kind">
-                <option value="">All activity</option>
-                <option value="tool">MCP tools</option>
-                <option value="mcp">MCP requests</option>
-                <option value="api">Portal API</option>
-              </select></label
-            >
-            <label class="field"
-              ><span>Outcome</span
-              ><select name="status">
-                <option value="">All outcomes</option>
-                <option>success</option>
-                <option>error</option>
-                <option>pending</option>
-                <option>aborted</option>
-              </select></label
-            >
-            <label class="field"
-              ><span>Caller name</span
-              ><input
-                name="actor"
-                placeholder="Exact developer or administrator name"
-                maxlength="100"
-            /></label>
-            <label class="field"
-              ><span>Token / caller ID</span
-              ><input
-                name="actorId"
-                maxlength="100"
-                placeholder="Exact token ID or admin"
-            /></label>
-            <label class="field"
-              ><span>Connection</span
-              ><input
-                name="connectionId"
-                list="connectionOptions"
-                maxlength="64"
-                placeholder="Connection ID"
-            /></label>
-            <label class="field"
-              ><span>Tool / operation</span
-              ><input
-                name="operation"
-                maxlength="100"
-                placeholder="Exact tool name or API operation"
-            /></label>
-            <label class="field"
-              ><span>From</span><input type="datetime-local" name="from"
-            /></label>
-            <label class="field"
-              ><span>To</span><input type="datetime-local" name="to"
-            /></label>
+            <div class="table-scroll">
+              <table>
+                <caption>
+                  Recent gateway activity
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Time / result</th>
+                    <th scope="col">Caller</th>
+                    <th scope="col">Operation</th>
+                    <th scope="col">Source / duration</th>
+                    <th scope="col">Request</th>
+                  </tr>
+                </thead>
+                <tbody id="activityList"></tbody>
+              </table>
+            </div>
+            <div class="form-actions">
+              <button
+                id="activityPrevious"
+                class="secondary"
+                type="button"
+                disabled
+              >
+                Previous
+              </button>
+              <button
+                id="activityNext"
+                class="secondary"
+                type="button"
+                disabled
+              >
+                Next
+              </button>
+            </div>
             <div
-              class="activity-presets"
-              role="group"
-              aria-label="Quick filters"
-            >
-              <span class="activity-presets-label">Quick ranges</span>
-              <button type="button" class="chip" data-activity-preset="hour">
-                Last hour
-              </button>
-              <button type="button" class="chip" data-activity-preset="today">
-                Today
-              </button>
-              <button type="button" class="chip" data-activity-preset="week">
-                Last 7 days
+              id="requestTimeline"
+              class="timeline-panel"
+              hidden
+              aria-label="Request timeline"
+            ></div>
+          </section>
+
+          <section id="audit" class="page" hidden>
+            <header class="page-head">
+              <div class="page-head-text">
+                <h1>Investigation</h1>
+                <p>
+                  Inspect audited SQL operations and their outcomes. Use
+                  Activity for caller and network details, and open a request
+                  timeline there to see the SQL behind a specific call.
+                </p>
+              </div>
+            </header>
+            <div class="inv-tabs" role="group" aria-label="Investigation views">
+              <button type="button" class="inv-tab" data-page="activity">
+                Activity
               </button>
               <button
                 type="button"
-                class="chip chip-quiet"
-                id="clearActivityFilters"
+                class="inv-tab"
+                data-page="audit"
+                aria-current="page"
               >
-                Clear filters
+                Database history
               </button>
             </div>
-            <button class="primary" type="submit">Apply filters</button>
-          </form>
-          <div class="toolbar">
-            <p id="activitySummary" role="status">Load activity to begin.</p>
-            <button id="refreshActivity" class="secondary" type="button">
-              Refresh
-            </button>
-            <button id="downloadActivity" class="secondary" type="button">
-              Download all matching logs (NDJSON)
-            </button>
-          </div>
-          <div class="table-scroll">
-            <table>
-              <caption>
-                Recent gateway activity
-              </caption>
-              <thead>
-                <tr>
-                  <th scope="col">Time / result</th>
-                  <th scope="col">Caller</th>
-                  <th scope="col">Operation</th>
-                  <th scope="col">Source / duration</th>
-                  <th scope="col">Request</th>
-                </tr>
-              </thead>
-              <tbody id="activityList"></tbody>
-            </table>
-          </div>
-          <div class="form-actions">
-            <button
-              id="activityPrevious"
-              class="secondary"
-              type="button"
-              disabled
-            >
-              Previous
-            </button>
-            <button id="activityNext" class="secondary" type="button" disabled>
-              Next
-            </button>
-          </div>
-          <div
-            id="requestTimeline"
-            class="timeline-panel"
-            hidden
-            aria-label="Request timeline"
-          ></div>
-        </section>
+            <form id="auditForm" class="audit-form">
+              <label class="field"
+                ><span>Connection</span
+                ><select name="connectionId" id="auditConnection" required>
+                  <option value="">Choose a connection…</option>
+                </select></label
+              >
+              <button class="primary" type="submit">Load history</button>
+            </form>
+            <div class="audit-pager" role="group" aria-label="History pages">
+              <button
+                id="auditPrevious"
+                class="secondary"
+                type="button"
+                disabled
+              >
+                Previous
+              </button>
+              <span id="auditPager" role="status">Offset 0</span>
+              <button id="auditNext" class="secondary" type="button" disabled>
+                Next
+              </button>
+            </div>
+            <label class="field field-search"
+              ><span>Filter loaded history</span
+              ><input
+                id="auditSearch"
+                placeholder="Project, branch, SQL, status"
+            /></label>
+            <div class="form-actions">
+              <button id="downloadAllHistory" class="secondary" type="button">
+                Download all connection history (NDJSON)
+              </button>
+              <button
+                id="downloadHistory"
+                class="secondary"
+                type="button"
+                disabled
+              >
+                Download loaded history (JSON)
+              </button>
+            </div>
+            <div id="auditList"></div>
+          </section>
 
-        <section id="installation" class="page" hidden>
-          <header class="page-head">
-            <div class="page-head-text">
-              <h1>MCP installation</h1>
-              <p>
-                Connect your AI coding client in three steps. Ask your
-                administrator for a personal developer token. Database drivers
-                and database passwords stay on the DBMux server.
-              </p>
-            </div>
-          </header>
-          <div class="code-card">
-            <div class="code-heading">
-              <h2>1. Copy your MCP endpoint</h2>
-              <button data-copy="endpoint">Copy endpoint</button>
-            </div>
-            <pre id="endpoint">Loading endpoint…</pre>
-          </div>
-          <div class="code-card">
-            <h2>2. Set your token in the client environment</h2>
-            <p>
-              Choose your shell. Replace YOUR_PERSONAL_TOKEN locally. These
-              commands affect the current terminal session; launch your coding
-              client from that session. Desktop clients need an environment that
-              their process can read. Never commit your token.
-            </p>
-            <div id="shellTabs" class="tabs" aria-label="Shell"></div>
-            <div class="code-heading">
-              <span id="shellLabel"></span
-              ><button data-copy="tokenCommand">Copy command</button>
-            </div>
-            <pre id="tokenCommand"></pre>
-            <button data-copy="environmentName">Copy variable name</button
-            ><code id="environmentName">DB_MCP_TOKEN</code>
-          </div>
-          <div class="code-card">
-            <h2>3. Configure your coding client</h2>
-            <div id="clientTabs" class="tabs" aria-label="Coding client"></div>
-            <p id="clientInstructions"></p>
-            <div class="code-heading">
-              <span>Client configuration</span
-              ><button id="copyConfig">Copy configuration</button>
-            </div>
-            <pre id="clientConfig"></pre>
-            <p id="clientNote"></p>
-            <a
-              id="clientDocs"
-              href="https://learn.chatgpt.com/docs/extend/mcp?surface=cli"
-              target="_blank"
-              rel="noreferrer"
-              >Official client documentation ↗</a
-            >
-          </div>
-          <div class="code-card">
-            <div class="code-heading">
-              <h2>Verify the connection</h2>
-              <button data-copy="verifyPrompt">Copy prompt</button>
-            </div>
-            <p>Restart or reconnect the client, then ask your agent:</p>
-            <pre id="verifyPrompt">
+          <section id="installation" class="page" hidden>
+            <header class="page-head">
+              <div class="page-head-text">
+                <h1>MCP installation</h1>
+                <p>
+                  Connect your AI coding client in three steps. Ask your
+                  administrator for a personal developer token. Database drivers
+                  and database passwords stay on the DBMux server.
+                </p>
+              </div>
+            </header>
+            <div class="install-steps">
+              <div class="code-card">
+                <div class="code-heading">
+                  <h2>
+                    <span class="step-num" aria-hidden="true">1</span> Copy your
+                    MCP endpoint
+                  </h2>
+                  <button data-copy="endpoint">Copy endpoint</button>
+                </div>
+                <pre id="endpoint">Loading endpoint…</pre>
+              </div>
+              <div class="code-card">
+                <h2>
+                  <span class="step-num" aria-hidden="true">2</span> Set your
+                  token in the client environment
+                </h2>
+                <p>
+                  Choose your shell. Replace YOUR_PERSONAL_TOKEN locally. These
+                  commands affect the current terminal session; launch your
+                  coding client from that session. Desktop clients need an
+                  environment that their process can read. Never commit your
+                  token.
+                </p>
+                <div id="shellTabs" class="tabs" aria-label="Shell"></div>
+                <div class="code-heading">
+                  <span id="shellLabel"></span
+                  ><button data-copy="tokenCommand">Copy command</button>
+                </div>
+                <pre id="tokenCommand"></pre>
+                <button data-copy="environmentName">Copy variable name</button
+                ><code id="environmentName">DB_MCP_TOKEN</code>
+              </div>
+              <div class="code-card">
+                <h2>
+                  <span class="step-num" aria-hidden="true">3</span> Configure
+                  your coding client
+                </h2>
+                <div
+                  id="clientTabs"
+                  class="tabs"
+                  aria-label="Coding client"
+                ></div>
+                <p id="clientInstructions"></p>
+                <div class="code-heading">
+                  <span>Client configuration</span
+                  ><button id="copyConfig">Copy configuration</button>
+                </div>
+                <pre id="clientConfig"></pre>
+                <p id="clientNote"></p>
+                <a
+                  id="clientDocs"
+                  href="https://learn.chatgpt.com/docs/extend/mcp?surface=cli"
+                  target="_blank"
+                  rel="noreferrer"
+                  >Official client documentation ↗</a
+                >
+              </div>
+              <div class="code-card">
+                <div class="code-heading">
+                  <h2>
+                    <span class="step-num" aria-hidden="true">4</span> Verify
+                    the connection
+                  </h2>
+                  <button data-copy="verifyPrompt">Copy prompt</button>
+                </div>
+                <p>Restart or reconnect the client, then ask your agent:</p>
+                <pre id="verifyPrompt">
 Use DBMux to call db_connections and list the development connections available to me. Do not make any changes.</pre>
-            <p>
-              If the list is empty, ask your administrator to enable MCP and
-              check your token’s connection scope. For authentication errors,
-              check token expiry and the client environment.
+                <p>
+                  If the list is empty, ask your administrator to enable MCP and
+                  check your token’s connection scope. For authentication
+                  errors, check token expiry and the client environment.
+                </p>
+              </div>
+            </div>
+            <div class="callout">
+              <h2>Onboard your team</h2>
+              <p>
+                Copy a setup handoff with this endpoint, the selected client
+                configuration and the user guide link. Deliver each personal
+                token separately.
+              </p>
+              <button id="copyHandoff">Copy team setup guide</button
+              ><a href="/guide.html#developers" target="_blank" rel="noreferrer"
+                >Read developer documentation ↗</a
+              >
+            </div>
+            <p class="form-note">
+              Use HTTPS for remote access. Client configuration formats and
+              environment substitution vary; Generic MCP is a template, not a
+              universal format. Configurations reference the DB_MCP_TOKEN
+              variable — provide it to the process, container or remote runner
+              that actually executes your client, never inside a shared file.
             </p>
-          </div>
-          <div class="callout">
-            <h2>Onboard your team</h2>
-            <p>
-              Copy a setup handoff with this endpoint, the selected client
-              configuration and the user guide link. Deliver each personal token
-              separately.
-            </p>
-            <button id="copyHandoff">Copy team setup guide</button
-            ><a href="/guide.html#developers" target="_blank" rel="noreferrer"
-              >Read developer documentation ↗</a
-            >
-          </div>
-          <p class="form-note">
-            Use HTTPS for remote access. Client configuration formats and
-            environment substitution vary; Generic MCP is a template, not a
-            universal format. Configurations reference the DB_MCP_TOKEN variable
-            — provide it to the process, container or remote runner that
-            actually executes your client, never inside a shared file.
-          </p>
-        </section>
+          </section>
+        </div>
       </div>
 
       <datalist id="connectionOptions"></datalist>
+
+      <div
+        id="palette"
+        class="palette"
+        hidden
+        role="dialog"
+        aria-modal="true"
+        aria-label="Quick find"
+      >
+        <div class="palette-backdrop" data-palette-close></div>
+        <div class="palette-panel">
+          <div class="palette-search">
+            <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
+            <input
+              id="paletteInput"
+              type="search"
+              placeholder="Jump to a connection, token or page…"
+              autocomplete="off"
+              aria-label="Quick find"
+              role="combobox"
+              aria-expanded="true"
+              aria-controls="paletteList"
+            />
+          </div>
+          <ul
+            id="paletteList"
+            class="palette-list"
+            role="listbox"
+            aria-label="Results"
+          ></ul>
+          <p class="palette-hint">
+            <kbd>↑</kbd> <kbd>↓</kbd> navigate · <kbd>Enter</kbd> open ·
+            <kbd>Esc</kbd> close
+          </p>
+        </div>
+      </div>
 
       <div
         id="confirmDialog"

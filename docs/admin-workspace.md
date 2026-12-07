@@ -12,6 +12,10 @@ The **MCP installation → Copy team setup guide** action includes the endpoint,
 
 For the administrator CLI, `npm run dbmcp -- status` calls the admin API. Set `DBMUX_ADMIN_TOKEN` to your short-lived administrator session and optionally set `DBMUX_URL`. Developer MCP tokens cannot serve as administrator sessions.
 
+## Workspace layout
+
+The sidebar groups the workspace into Dashboard, Connections, MCP access, Investigation and MCP installation (keyboard `Alt+1`–`Alt+6`, with database history still on `Alt+5`). Press `Ctrl+K` / `Cmd+K` or use **Quick find** in the header to jump to a page, connection or token. Adding a connection is a three-step wizard (details → access & safeguards → review) beside the searchable connection list; saving, testing and enabling MCP stay deliberately separate steps. The dashboard opens with a **Needs attention** panel (failed connection tests, tokens expiring within 7 days, untested connections, today's failures). Activity logs and database history are two tabs of one **Investigation** view; open a request there to see its timeline and audited SQL.
+
 ## Portal access management and activity
 
 The MCP access page supports creating, editing, rotating and revoking developer tokens. Edits preserve the secret and revalidate access on each call. An omitted expiry preserves its current value; a supplied number of days sets expiry from the update time. Inactive tokens can be deleted without removing their recorded activity.
