@@ -25,7 +25,7 @@ server {
 }
 ```
 
-Set `PUBLIC_URL=https://dbmcp.example.edu`. Forward Authorization unchanged. Limit admin UI/API access to your administrative network; do not log authorization headers or bodies. The server intentionally does not trust forwarded IP headers; requests behind a single proxy share its in-process rate limit. Add per-client rate limits at the trusted proxy if needed.
+Set `PUBLIC_URL=https://dbmcp.example.edu`. Forward Authorization unchanged. Limit admin UI/API access to your administrative network; do not log authorization headers or bodies. Forwarded IP headers are trusted only when `TRUST_PROXY=1` is set for a proxy you control; unset, requests behind a single proxy share its in-process rate limit. Add per-client rate limits at the trusted proxy if needed.
 
 ## Apache example
 
@@ -57,6 +57,26 @@ docker compose logs --tail=50 dbmux
 ```
 
 Do not regenerate the master key for an existing metadata database. If permissions still fail, check user namespace remapping, rootless Docker and host security policies before changing access controls. The bind-mounted `dbmux_data` directory must also be writable by the container user.
+
+## Updating a deployment (Docker)
+
+CI publishes the image to the GitHub Container Registry (`ghcr.io/mohamedrf/dbmux`) on every push to `main` and every `v*` tag, after the Dockerfile build stage passes typecheck, tests and build. Compose references that image (`DBMUX_IMAGE_TAG`, default `latest`), so updating a deployment is:
+
+```bash
+docker compose down
+docker compose pull
+docker compose up -d
+docker compose ps
+```
+
+(`down` is optional — `pull` followed by `up -d` recreates the service when the image changed — but stopping first gives a clean restart.) One-command equivalents: `./scripts/deploy-update.sh` (add `--code` to also `git pull --ff-only` first) or `.\scripts\deploy-update.ps1` (add `-Code`) in PowerShell. The `dbmux_data` volume and `secrets/` are never touched by image updates.
+
+Image tags: `latest` (default branch), `main`, `sha-<commit>` for every published commit, and `X.Y.Z` from `vX.Y.Z` git tags. To roll back, set `DBMUX_IMAGE_TAG=sha-<previous-commit>` in `.env` and re-run the pull/up sequence.
+
+For local code changes instead of the published image, build from the checkout: `docker compose up -d --build`. A subsequent `docker compose pull` replaces the locally built image with the published one.
+
+> [!NOTE]
+> On the first publish, verify the GHCR package visibility under the repository's Packages settings. If it is private, either make it public or run `docker login ghcr.io` on the deployment host with a token that has `read:packages`.
 
 ## Backup and shutdown
 

@@ -6,11 +6,12 @@ import type { Identity } from "../security/auth.js";
 import { permissionKeys } from "../security/permissions.js";
 import { GatewayError } from "../security/errors.js";
 import { registerTools } from "../mcp/tools.js";
+import { VERSION } from "../version.js";
 
 import { trackTool } from "../services/activity.js";
 export function createMcp(gateway: Gateway, identity: Identity) {
   const server = new McpServer(
-    { name: "dbmux", version: "0.2.0" },
+    { name: "dbmux", version: VERSION },
     {
       instructions:
         "Inspect schema before changes. Bind values. Preview risks, take snapshots, inspect dependencies, and prefer migrations. Oracle DDL commits implicitly. Tokens never reveal database credentials.",
@@ -32,20 +33,35 @@ export function createMcp(gateway: Gateway, identity: Identity) {
       description:
         "Describe this development database gateway and its supported engines.",
       inputSchema: z.object({}),
+      outputSchema: z.object({
+        name: z.string(),
+        version: z.string(),
+        engines: z.array(z.string()),
+        credentials: z.string(),
+      }),
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
     },
     async () => {
+      const payload = {
+        name: "DBMux",
+        version: VERSION,
+        engines: ["oracle", "postgres"],
+        credentials: "server-only",
+      };
       const info = () =>
         Promise.resolve({
           content: [
             {
               type: "text" as const,
-              text: JSON.stringify({
-                name: "DBMux",
-                engines: ["oracle", "postgres"],
-                credentials: "server-only",
-              }),
+              text: JSON.stringify(payload),
             },
           ],
+          structuredContent: payload,
         });
       return trackTool(
         gateway.manager.store,

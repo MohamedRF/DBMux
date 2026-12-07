@@ -6,6 +6,7 @@ export type Category =
   | "INSERT"
   | "UPDATE"
   | "DELETE"
+  | "MERGE"
   | "DDL_CREATE"
   | "DDL_ALTER"
   | "DDL_DROP"
@@ -21,10 +22,21 @@ export interface Classification {
   requiresConfirmation: boolean;
 }
 // Lexical scanning preserves quoted identifiers and hides strings/comments. Unsupported grammar fails closed.
-export function tokens(sql: string): string[] {
-  const out: string[] = [];
+type ScanEvent =
+  | { kind: "word"; value: string; start: number; end: number }
+  | { kind: "quoted"; value: string; start: number; end: number }
+  | { kind: "string" | "dollar" | "comment"; start: number; end: number }
+  | { kind: "punct"; value: string; start: number; end: number };
+
+// Single lexical scanner shared by tokens(), splitStatements() and
+// usesBindPlaceholders() so the three consumers can never drift apart.
+// Comments, strings (with '' escapes), double-quoted identifiers (with ""
+// escapes) and dollar-quoted bodies are consumed whole; everything else is
+// a word or a single punctuation character.
+function* scan(sql: string): Generator<ScanEvent> {
   let i = 0;
   while (i < sql.length) {
+    const start = i;
     const c = sql[i]!;
     if (/\s/.test(c)) {
       i++;
@@ -33,6 +45,7 @@ export function tokens(sql: string): string[] {
     if (sql.startsWith("--", i)) {
       const end = sql.indexOf("\n", i + 2);
       i = end < 0 ? sql.length : end + 1;
+      yield { kind: "comment", start, end: i };
       continue;
     }
     if (sql.startsWith("/*", i)) {
@@ -48,6 +61,7 @@ export function tokens(sql: string): string[] {
         } else i++;
       }
       if (depth) throw new GatewayError("INVALID_SQL", "Unclosed SQL comment");
+      yield { kind: "comment", start, end: i };
       continue;
     }
     if (c === "'") {
@@ -72,7 +86,7 @@ export function tokens(sql: string): string[] {
       }
       if (!closed)
         throw new GatewayError("INVALID_SQL", "Unclosed SQL literal");
-      out.push("?");
+      yield { kind: "string", start, end: i };
       continue;
     }
     if (c === '"') {
@@ -92,12 +106,12 @@ export function tokens(sql: string): string[] {
         }
         identifier += sql[i++];
       }
-      if (!closed || !/^[A-Za-z_][A-Za-z0-9_$#]*$/.test(identifier))
+      if (!closed)
         throw new GatewayError(
           "UNSUPPORTED_SQL",
           "Unsupported quoted identifier",
         );
-      out.push(identifier.toUpperCase());
+      yield { kind: "quoted", value: identifier, start, end: i };
       continue;
     }
     const dollar = sql.slice(i).match(/^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/)?.[0];
@@ -105,18 +119,33 @@ export function tokens(sql: string): string[] {
       const end = sql.indexOf(dollar, i + dollar.length);
       if (end < 0)
         throw new GatewayError("INVALID_SQL", "Unclosed dollar quote");
-      out.push("?");
       i = end + dollar.length;
+      yield { kind: "dollar", start, end: i };
       continue;
     }
     const word = sql.slice(i).match(/^[A-Za-z_][A-Za-z0-9_$#]*/)?.[0];
     if (word) {
-      out.push(word.toUpperCase());
       i += word.length;
+      yield { kind: "word", value: word, start, end: i };
       continue;
     }
-    out.push(c);
     i++;
+    yield { kind: "punct", value: c, start, end: i };
+  }
+}
+export function tokens(sql: string): string[] {
+  const out: string[] = [];
+  for (const event of scan(sql)) {
+    if (event.kind === "string" || event.kind === "dollar") out.push("?");
+    else if (event.kind === "quoted") {
+      if (!/^[A-Za-z_][A-Za-z0-9_$#]*$/.test(event.value))
+        throw new GatewayError(
+          "UNSUPPORTED_SQL",
+          "Unsupported quoted identifier",
+        );
+      out.push(event.value.toUpperCase());
+    } else if (event.kind === "word") out.push(event.value.toUpperCase());
+    else if (event.kind === "punct") out.push(event.value);
   }
   return out;
 }
@@ -127,18 +156,16 @@ export function readOnlyForced(env: NodeJS.ProcessEnv = process.env) {
   const v = (env.DB_MCP_READ_ONLY ?? "").trim().toLowerCase();
   return v === "0" || v === "false";
 }
-// Dialect-aware script splitting for batch execution. Mirrors the lexical
-// rules of tokens() and fails closed on anything it cannot model. PL/SQL
-// definitions are not split at inner semicolons: a leading
+// Dialect-aware script splitting on top of scan(). PL/SQL definitions are
+// not split at inner semicolons: a leading
 // CREATE [OR REPLACE] [NON]EDITIONABLE PROCEDURE|FUNCTION|TRIGGER|PACKAGE
 // header switches the segment into routine mode, where BEGIN/DECLARE/IF/
 // LOOP/CASE open depth and END closes it; a semicolon at depth zero still
 // terminates the statement (needed for triggers without a PL/SQL block and
-// for PostgreSQL dollar-quoted bodies). Keep in sync with tokens().
+// for PostgreSQL dollar-quoted bodies).
 export function splitStatements(sql: string): string[] {
   const out: string[] = [];
   let stmtStart = 0;
-  let i = 0;
   let routine = false;
   let depth = 0;
   let prevWord: string | undefined;
@@ -169,90 +196,9 @@ export function splitStatements(sql: string): string[] {
     prevWord = undefined;
     words.length = 0;
   };
-  while (i < sql.length) {
-    const c = sql[i]!;
-    if (/\s/.test(c)) {
-      i++;
-      continue;
-    }
-    if (sql.startsWith("--", i)) {
-      const end = sql.indexOf("\n", i + 2);
-      i = end < 0 ? sql.length : end + 1;
-      continue;
-    }
-    if (sql.startsWith("/*", i)) {
-      let nesting = 1;
-      i += 2;
-      while (i < sql.length && nesting) {
-        if (sql.startsWith("/*", i)) {
-          nesting++;
-          i += 2;
-        } else if (sql.startsWith("*/", i)) {
-          nesting--;
-          i += 2;
-        } else i++;
-      }
-      if (nesting)
-        throw new GatewayError("INVALID_SQL", "Unclosed SQL comment");
-      continue;
-    }
-    if (c === "'") {
-      i++;
-      let closed = false;
-      while (i < sql.length) {
-        if (sql[i] === "'") {
-          if (sql[i + 1] === "'") {
-            i += 2;
-            continue;
-          }
-          i++;
-          closed = true;
-          break;
-        }
-        if (sql[i] === "\\")
-          throw new GatewayError(
-            "UNSUPPORTED_SQL",
-            "Backslash string escapes are not accepted",
-          );
-        i++;
-      }
-      if (!closed)
-        throw new GatewayError("INVALID_SQL", "Unclosed SQL literal");
-      continue;
-    }
-    if (c === '"') {
-      let closed = false;
-      i++;
-      while (i < sql.length) {
-        if (sql[i] === '"') {
-          if (sql[i + 1] === '"') {
-            i += 2;
-            continue;
-          }
-          i++;
-          closed = true;
-          break;
-        }
-        i++;
-      }
-      if (!closed)
-        throw new GatewayError(
-          "UNSUPPORTED_SQL",
-          "Unsupported quoted identifier",
-        );
-      continue;
-    }
-    const dollar = sql.slice(i).match(/^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/)?.[0];
-    if (dollar) {
-      const end = sql.indexOf(dollar, i + dollar.length);
-      if (end < 0)
-        throw new GatewayError("INVALID_SQL", "Unclosed dollar quote");
-      i = end + dollar.length;
-      continue;
-    }
-    const word = sql.slice(i).match(/^[A-Za-z_][A-Za-z0-9_$#]*/)?.[0];
-    if (word) {
-      const up = word.toUpperCase();
+  for (const event of scan(sql)) {
+    if (event.kind === "word") {
+      const up = event.value.toUpperCase();
       if (!routine && routineHeader([...words, up])) {
         routine = true;
         // Package specs contain PROCEDURE/FUNCTION signatures terminated by
@@ -260,7 +206,6 @@ export function splitStatements(sql: string): string[] {
         depth = up === "PACKAGE" ? 1 : 0;
         words.push(up);
         prevWord = up;
-        i += word.length;
         continue;
       }
       words.push(up);
@@ -273,15 +218,11 @@ export function splitStatements(sql: string): string[] {
         else if (up === "END" && depth > 0) depth--;
         prevWord = up;
       }
-      i += word.length;
       continue;
     }
-    if (c === ";") {
-      if (!routine || depth === 0) cut(i, i + 1);
-      i++;
-      continue;
+    if (event.kind === "punct" && event.value === ";") {
+      if (!routine || depth === 0) cut(event.start, event.end);
     }
-    i++;
   }
   cut(sql.length, sql.length);
   return out;
@@ -291,97 +232,21 @@ export function splitStatements(sql: string): string[] {
 // where no per-statement binds exist. $n (PostgreSQL) and :name (Oracle,
 // not followed by : for PostgreSQL :: casts) are reported.
 export function usesBindPlaceholders(sql: string): boolean {
-  let i = 0;
-  while (i < sql.length) {
-    const c = sql[i]!;
-    if (/\s/.test(c)) {
-      i++;
-      continue;
-    }
-    if (sql.startsWith("--", i)) {
-      const end = sql.indexOf("\n", i + 2);
-      i = end < 0 ? sql.length : end + 1;
-      continue;
-    }
-    if (sql.startsWith("/*", i)) {
-      let nesting = 1;
-      i += 2;
-      while (i < sql.length && nesting) {
-        if (sql.startsWith("/*", i)) {
-          nesting++;
-          i += 2;
-        } else if (sql.startsWith("*/", i)) {
-          nesting--;
-          i += 2;
-        } else i++;
-      }
-      if (nesting)
-        throw new GatewayError("INVALID_SQL", "Unclosed SQL comment");
-      continue;
-    }
-    if (c === "'") {
-      i++;
-      let closed = false;
-      while (i < sql.length) {
-        if (sql[i] === "'") {
-          if (sql[i + 1] === "'") {
-            i += 2;
-            continue;
-          }
-          i++;
-          closed = true;
-          break;
-        }
-        if (sql[i] === "\\")
-          throw new GatewayError(
-            "UNSUPPORTED_SQL",
-            "Backslash string escapes are not accepted",
-          );
-        i++;
-      }
-      if (!closed)
-        throw new GatewayError("INVALID_SQL", "Unclosed SQL literal");
-      continue;
-    }
-    if (c === '"') {
-      let closed = false;
-      i++;
-      while (i < sql.length) {
-        if (sql[i] === '"') {
-          if (sql[i + 1] === '"') {
-            i += 2;
-            continue;
-          }
-          i++;
-          closed = true;
-          break;
-        }
-        i++;
-      }
-      if (!closed)
-        throw new GatewayError(
-          "UNSUPPORTED_SQL",
-          "Unsupported quoted identifier",
-        );
-      continue;
-    }
-    const dollar = sql.slice(i).match(/^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/)?.[0];
-    if (dollar) {
-      const end = sql.indexOf(dollar, i + dollar.length);
-      if (end < 0)
-        throw new GatewayError("INVALID_SQL", "Unclosed dollar quote");
-      i = end + dollar.length;
-      continue;
-    }
-    if (c === "$" && /\d/.test(sql[i + 1] ?? "")) return true;
-    if (c === ":") {
-      if (sql[i + 1] === ":") {
-        i += 2;
+  const events = [...scan(sql)];
+  for (let index = 0; index < events.length; index++) {
+    const event = events[index]!;
+    if (event.kind !== "punct") continue;
+    const next = events[index + 1];
+    if (!next || next.start !== event.end) continue;
+    if (event.value === "$" && next.kind === "punct" && /\d/.test(next.value))
+      return true;
+    if (event.value === ":") {
+      if (next.kind === "punct" && next.value === ":") {
+        index++; // PostgreSQL :: cast: skip the pair
         continue;
       }
-      if (/[A-Za-z_]/.test(sql[i + 1] ?? "")) return true;
+      if (next.kind === "word") return true;
     }
-    i++;
   }
   return false;
 }
@@ -389,7 +254,13 @@ export function classify(
   sql: string,
   engine?: "oracle" | "postgres",
 ): Classification {
-  const t = tokens(sql);
+  return classifyTokens(tokens(sql), engine);
+}
+function classifyTokens(
+  input: string[],
+  engine?: "oracle" | "postgres",
+): Classification {
+  const t = [...input];
   while (t.at(-1) === ";") t.pop();
   const routineHeader =
     t[0] === "CREATE" &&
@@ -432,6 +303,7 @@ export function classify(
   }
   if (["INSERT", "UPDATE", "DELETE"].includes(first ?? ""))
     category = first as Category;
+  if (first === "MERGE") category = "MERGE";
   if (
     ["BEGIN", "DECLARE", "DO", "CALL", "EXEC", "EXECUTE"].includes(first ?? "")
   )
@@ -500,6 +372,12 @@ export function classify(
     target = t[2];
     if (t[3] === ".") target += `.${t[4]}`;
   }
+  if (category === "MERGE") {
+    let index = 1;
+    if (t[index] === "INTO") index++;
+    target = t[index];
+    if (t[index + 1] === ".") target += `.${t[index + 2]}`;
+  }
   if (
     category === "READ" &&
     (t.includes("INTO") ||
@@ -525,6 +403,7 @@ export function classify(
     category = "UNKNOWN";
   let risk: Classification["risk"] = category === "READ" ? "LOW" : "MEDIUM";
   if (
+    category === "MERGE" ||
     category === "DELETE" ||
     category === "DDL_DROP" ||
     (category === "DDL_ALTER" &&
@@ -573,8 +452,8 @@ export function assertPolicy(
   permissions: Permissions,
   config: PolicyConfig,
 ): Classification {
-  const c = classify(sql, config.engine);
   const t = tokens(sql);
+  const c = classifyTokens(t, config.engine);
   if (t.includes("RETURNING"))
     throw new GatewayError(
       "UNSUPPORTED_SQL",
@@ -604,13 +483,23 @@ export function assertPolicy(
     DDL_DROP: "drop",
     TRUNCATE: "truncate",
   };
-  const permission = map[c.category];
-  if (!permission || !permissions[permission])
-    throw new GatewayError(
-      "MCP_DB_PERMISSION_DENIED",
-      `${c.category} is disabled for this connection or token.`,
-      403,
-    );
+  // MERGE can insert, update and delete rows, so it requires both grants.
+  if (c.category === "MERGE") {
+    if (!permissions.insert || !permissions.update)
+      throw new GatewayError(
+        "MCP_DB_PERMISSION_DENIED",
+        "MERGE requires both insert and update permissions for this connection or token.",
+        403,
+      );
+  } else {
+    const permission = map[c.category];
+    if (!permission || !permissions[permission])
+      throw new GatewayError(
+        "MCP_DB_PERMISSION_DENIED",
+        `${c.category} is disabled for this connection or token.`,
+        403,
+      );
+  }
   if (
     ((c.category === "UPDATE" && config.requireWhereForUpdate) ||
       (c.category === "DELETE" && config.requireWhereForDelete)) &&
@@ -643,11 +532,17 @@ export function assertPolicy(
         "SENSITIVE_OBJECT",
         "Access to a configured sensitive object is disabled.",
       );
-  if (config.blockedColumns.length && t.includes("*"))
-    throw new GatewayError(
-      "EXPLICIT_COLUMNS_REQUIRED",
-      "Select explicit columns when sensitive columns are configured.",
-    );
+  if (config.blockedColumns.length)
+    for (let i = 0; i < t.length; i++)
+      // COUNT(*) counts rows without naming a column, so it stays allowed.
+      if (
+        t[i] === "*" &&
+        !(t[i - 2] === "COUNT" && t[i - 1] === "(" && t[i + 1] === ")")
+      )
+        throw new GatewayError(
+          "EXPLICIT_COLUMNS_REQUIRED",
+          "Select explicit columns when sensitive columns are configured.",
+        );
   for (let i = 0; i < t.length; i++)
     if (
       [
@@ -660,6 +555,7 @@ export function assertPolicy(
         "SEQUENCE",
         "VIEW",
         "INDEX",
+        "USING",
       ].includes(t[i]!) &&
       t[i + 2] === "."
     ) {
@@ -693,6 +589,9 @@ export function assertPolicy(
       "TO_DATE",
       "CAST",
       "EXTRACT",
+      "NOW",
+      "DATE_TRUNC",
+      "CURRENT_TIMESTAMP",
       "IN",
       "EXISTS",
       "AS",

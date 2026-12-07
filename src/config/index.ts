@@ -28,6 +28,31 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
         .min(1)
         .max(86400)
         .default(1800),
+      // "0"/"false" forces this process read-only, even over saved policy.
+      DB_MCP_READ_ONLY: z
+        .string()
+        .trim()
+        .transform((v) => ["0", "false"].includes(v.toLowerCase()))
+        .default(false),
+      // Only trust X-Forwarded-* when a reverse proxy you control sets them.
+      TRUST_PROXY: z
+        .string()
+        .trim()
+        .transform((v) => ["1", "true"].includes(v.toLowerCase()))
+        .default(false),
+      // 0 disables automatic purging of aged log rows (manual retention).
+      ACTIVITY_LOG_RETENTION_DAYS: z.coerce
+        .number()
+        .int()
+        .min(0)
+        .max(3650)
+        .default(0),
+      AUDIT_LOG_RETENTION_DAYS: z.coerce
+        .number()
+        .int()
+        .min(0)
+        .max(3650)
+        .default(0),
     })
     .parse(env);
   const key = (

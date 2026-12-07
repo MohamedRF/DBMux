@@ -16,6 +16,7 @@ import {
   quoteIdentifier,
   clampLimit,
   clampOffset,
+  boundResultRows,
 } from "../adapter.js";
 import { postgresCatalog } from "./postgres.metadata.js";
 import { safeError } from "../../security/errors.js";
@@ -78,18 +79,20 @@ export class PostgresAdapter implements DatabaseAdapter {
       const result = await client.query(
         `FETCH FORWARD ${lim + 1} FROM dbmux_cursor`,
       );
-      const rows = result.rows
-        .slice(0, lim)
-        .map((row) => normalize(row) as Record<string, unknown>);
+      const bounded = boundResultRows(
+        result.rows
+          .slice(0, lim)
+          .map((row) => normalize(row) as Record<string, unknown>),
+      );
       return {
         columns: result.fields.map((f) => ({
           name: f.name,
           type: String(f.dataTypeID),
         })),
-        rows,
-        rowCount: rows.length,
+        rows: bounded.rows,
+        rowCount: bounded.rows.length,
         executionMs: performance.now() - started,
-        truncated: result.rows.length > lim,
+        truncated: result.rows.length > lim || bounded.truncated,
       };
     } finally {
       await client.query("CLOSE dbmux_cursor");

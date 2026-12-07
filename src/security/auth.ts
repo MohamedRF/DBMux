@@ -79,9 +79,14 @@ export class Auth {
   }
   resolve(raw: string) {
     const digest = hash(raw);
-    const token = this.store
-      .list<Identity>("token")
-      .find((t) => t.hash === digest);
+    const row = this.store.db
+      .prepare(
+        "SELECT payload FROM records WHERE kind='token' AND json_extract(payload,'$.hash')=?",
+      )
+      .get(digest);
+    const token = row
+      ? (JSON.parse(String(row.payload)) as Identity)
+      : undefined;
     if (!token || token.revoked || token.expiresAt <= Date.now())
       throw new GatewayError(
         "UNAUTHORIZED",

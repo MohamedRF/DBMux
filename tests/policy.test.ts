@@ -112,3 +112,65 @@ test("read-only and development permissions intersect with conservative SQL poli
     true,
   );
 });
+test("MERGE requires insert and update, confirmation, and in-scope schemas", () => {
+  const merge =
+    "MERGE INTO APP.T USING APP.S ON (APP.T.ID=APP.S.ID) WHEN MATCHED THEN UPDATE SET X=1 WHEN NOT MATCHED THEN INSERT (ID) VALUES (1)";
+  const classified = assertPolicy(
+    merge,
+    permissions("development-write"),
+    policy,
+  );
+  assert.equal(classified.category, "MERGE");
+  assert.equal(classified.target, "APP.T");
+  assert.equal(classified.requiresConfirmation, true);
+  assert.throws(() =>
+    assertPolicy(
+      merge,
+      { ...permissions("development-write"), insert: false },
+      policy,
+    ),
+  );
+  assert.throws(() =>
+    assertPolicy(
+      merge.replace("APP.T", "OTHER.T"),
+      permissions("development-write"),
+      policy,
+    ),
+  );
+  assert.throws(() =>
+    assertPolicy(
+      merge.replace("USING APP.S", "USING SYS.S"),
+      permissions("development-write"),
+      policy,
+    ),
+  );
+});
+test("COUNT(*) stays allowed with blocked columns and safe read functions pass", () => {
+  const blocked = { ...policy, blockedColumns: ["SECRET"] };
+  assert.equal(
+    assertPolicy(
+      "SELECT COUNT(*) FROM APP.T",
+      permissions("read-only"),
+      blocked,
+    ).category,
+    "READ",
+  );
+  assert.throws(() =>
+    assertPolicy("SELECT * FROM APP.T", permissions("read-only"), blocked),
+  );
+  assert.equal(
+    assertPolicy(
+      "SELECT NOW(), DATE_TRUNC('day', CREATED_AT) FROM APP.T",
+      permissions("read-only"),
+      policy,
+    ).category,
+    "READ",
+  );
+  assert.throws(() =>
+    assertPolicy(
+      "SELECT pg_sleep(1) FROM APP.T",
+      permissions("read-only"),
+      policy,
+    ),
+  );
+});

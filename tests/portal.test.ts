@@ -38,6 +38,10 @@ test("portal token lifecycle, immediate scope changes and secret-safe downloadab
     DDL_TIMEOUT_SECONDS: 60,
     TRANSACTION_TIMEOUT_SECONDS: 300,
     DB_SESSION_IDLE_TTL_SECONDS: 1800,
+    DB_MCP_READ_ONLY: false,
+    TRUST_PROXY: false,
+    ACTIVITY_LOG_RETENTION_DAYS: 0,
+    AUDIT_LOG_RETENTION_DAYS: 0,
   };
   auth.setup("Administrator", "synthetic-administrator-password");
   const session = auth.login(

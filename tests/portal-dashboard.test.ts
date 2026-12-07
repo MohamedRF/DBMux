@@ -57,6 +57,10 @@ async function fixture(t: TestContext) {
     DDL_TIMEOUT_SECONDS: 60,
     TRANSACTION_TIMEOUT_SECONDS: 300,
     DB_SESSION_IDLE_TTL_SECONDS: 1800,
+    DB_MCP_READ_ONLY: false,
+    TRUST_PROXY: false,
+    ACTIVITY_LOG_RETENTION_DAYS: 0,
+    AUDIT_LOG_RETENTION_DAYS: 0,
   };
   const http = createApp(gateway, config).listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => http.once("listening", resolve));

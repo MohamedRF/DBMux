@@ -15,6 +15,7 @@ import {
   quoteIdentifier,
   clampLimit,
   clampOffset,
+  boundResultRows,
 } from "../adapter.js";
 import { oracleCatalog } from "./oracle.metadata.js";
 import { classify } from "../../security/sql-policy.js";
@@ -113,15 +114,16 @@ export class OracleAdapter implements DatabaseAdapter {
         }
         if (rows.length < lim) rows.push(safe);
       }
+      const bounded = boundResultRows(rows);
       return {
         columns: (r.metaData ?? []).map((m) => ({
           name: m.name,
           type: String(m.dbTypeName),
         })),
-        rows,
-        rowCount: rows.length,
+        rows: bounded.rows,
+        rowCount: bounded.rows.length,
         executionMs: performance.now() - start,
-        truncated: raw.length > lim,
+        truncated: raw.length > lim || bounded.truncated,
       };
     } finally {
       await rs?.close();

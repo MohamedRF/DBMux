@@ -1,9 +1,10 @@
 #!/usr/bin/env node
+import { VERSION } from "./version.js";
 const [command, ...rest] = process.argv.slice(2);
 const url = process.env.DBMUX_URL ?? "http://localhost:3000";
 const token = process.env.DBMUX_ADMIN_TOKEN;
 if (command === "version") {
-  console.log("DBMux 0.1.0");
+  console.log("DBMux " + VERSION);
 } else if (command === "doctor") {
   let doctorUrl: string | undefined;
   for (let index = 0; index < rest.length; index++) {
@@ -35,6 +36,9 @@ if (command === "version") {
     const { runDoctor } = await import("./doctor.js");
     process.exitCode = await runDoctor({ url: doctorUrl });
   }
+} else if (command === "rotate-key") {
+  const { runRotateKey } = await import("./rotate.js");
+  process.exitCode = await runRotateKey();
 } else {
   const id = rest[0];
   const routes: Record<string, string> = {
@@ -49,7 +53,7 @@ if (command === "version") {
       : routes[command ?? ""];
   if (!route || !token) {
     console.error(
-      "Usage: dbmcp status|connections|test <id>|tokens|audit <id>|doctor [--url <https://host/mcp>]|version. Set DBMUX_ADMIN_TOKEN and optionally DBMUX_URL. dbmcp doctor needs DB_MCP_TOKEN instead of DBMUX_ADMIN_TOKEN.",
+      "Usage: dbmcp status|connections|test <id>|tokens|audit <id>|doctor [--url <https://host/mcp>]|rotate-key|version. Set DBMUX_ADMIN_TOKEN and optionally DBMUX_URL. dbmcp doctor needs DB_MCP_TOKEN instead of DBMUX_ADMIN_TOKEN. dbmcp rotate-key runs offline with the gateway stopped: MCP_MASTER_KEY_FILE (current key) + MCP_MASTER_KEY_NEW_FILE (replacement) + DATA_DIR.",
     );
     process.exitCode = 1;
   } else {

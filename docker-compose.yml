@@ -1,5 +1,10 @@
 services:
   dbmux:
+    # Published by CI (.github/workflows/docker-publish.yml) on every push to
+    # main. Update flow: docker compose down && docker compose pull &&
+    # docker compose up -d  (or scripts/deploy-update.sh / .ps1).
+    # For local code changes use: docker compose up -d --build
+    image: ghcr.io/mohamedrf/dbmux:${DBMUX_IMAGE_TAG:-latest}
     build: .
     restart: unless-stopped
     init: true
@@ -15,6 +20,10 @@ services:
       QUERY_TIMEOUT_SECONDS: ${QUERY_TIMEOUT_SECONDS:-30}
       DDL_TIMEOUT_SECONDS: ${DDL_TIMEOUT_SECONDS:-60}
       TRANSACTION_TIMEOUT_SECONDS: ${TRANSACTION_TIMEOUT_SECONDS:-300}
+      DB_MCP_READ_ONLY: ${DB_MCP_READ_ONLY:-}
+      TRUST_PROXY: ${TRUST_PROXY:-}
+      ACTIVITY_LOG_RETENTION_DAYS: ${ACTIVITY_LOG_RETENTION_DAYS:-0}
+      AUDIT_LOG_RETENTION_DAYS: ${AUDIT_LOG_RETENTION_DAYS:-0}
     volumes:
       - ./dbmux_data:/app/data
     secrets:

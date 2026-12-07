@@ -7,6 +7,7 @@ import { hash } from "../security/encryption.js";
 import { GatewayError, safeError } from "../security/errors.js";
 import type { SavedConnection } from "../database/manager.js";
 import { requestActivity } from "../services/activity.js";
+import { VERSION } from "../version.js";
 import {
   effectiveTokenAccess,
   portalDashboard,
@@ -90,7 +91,7 @@ export function adminRouter(gateway: Gateway, config: Config) {
   router.get("/status", (_req, res) =>
     res.json({
       name: "DBMux",
-      version: "0.1.0",
+      version: VERSION,
       connections: gateway.manager.list().length,
       tokens: gateway.auth.list().length,
     }),
@@ -138,7 +139,7 @@ export function adminRouter(gateway: Gateway, config: Config) {
     const id = String(req.params.id);
     const existing = gateway.manager.configFor(id);
     attachRequestConnection(gateway, id);
-    await gateway.transactions.closeConnection(id);
+    await gateway.closeConnectionRuntime(id);
     res.json(
       await gateway.manager.save({
         ...existing,
@@ -202,7 +203,7 @@ export function adminRouter(gateway: Gateway, config: Config) {
     const id = String(req.params.id);
     if (gateway.manager.store.get("connection", id))
       attachRequestConnection(gateway, id);
-    await gateway.transactions.closeConnection(id);
+    await gateway.closeConnectionRuntime(id);
     await gateway.manager.remove(id);
     res.json({ deleted: true });
   });
@@ -301,6 +302,9 @@ export function adminRouter(gateway: Gateway, config: Config) {
       offset += rows.length;
       return rows;
     });
+  });
+  router.get("/audit/integrity", (_req, res) => {
+    res.json(gateway.manager.store.verifyAuditIntegrity());
   });
   router.get("/audit/:id", (req, res) => {
     const id = z.coerce.number().int().positive().safe().parse(req.params.id);

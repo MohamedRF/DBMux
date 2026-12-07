@@ -96,6 +96,29 @@ export const clampLimit = (limit: number | undefined, def = 100, max = 1000) =>
   Math.min(max, Math.max(1, Math.floor(limit ?? def) || 1));
 export const clampOffset = (offset: number | undefined) =>
   Math.max(0, Math.floor(offset ?? 0) || 0);
+// Hard cap on the serialized size of one result set. Row-count limits alone
+// do not bound response bytes (1,000 wide rows of long text is still huge),
+// so adapters trim whole rows once the budget is exceeded. At least one row
+// is always kept.
+export const MAX_RESULT_CHARS = 1_000_000;
+export function boundResultRows<T>(
+  rows: T[],
+  maxChars: number = MAX_RESULT_CHARS,
+): { rows: T[]; truncated: boolean } {
+  const kept: T[] = [];
+  let used = 2; // surrounding JSON brackets
+  let truncated = false;
+  for (const row of rows) {
+    const serialized = JSON.stringify(row) ?? "null";
+    if (kept.length > 0 && used + serialized.length + 1 > maxChars) {
+      truncated = true;
+      break;
+    }
+    kept.push(row);
+    used += serialized.length + 1;
+  }
+  return { rows: kept, truncated };
+}
 export interface DatabaseAdapter {
   readonly engine: "oracle" | "postgres";
   testConnection(): Promise<Record<string, unknown>>;

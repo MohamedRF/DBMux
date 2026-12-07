@@ -17,6 +17,7 @@ import { Gateway } from "../src/services/gateway.js";
 import { permissions } from "../src/security/permissions.js";
 import { createApp } from "../src/server/http.js";
 import type { Config } from "../src/config/index.js";
+import { VERSION } from "../src/version.js";
 test("real SDK v2 Streamable HTTP handshake, tools, resources, scopes and revocation", async () => {
   const directory = mkdtempSync(join(tmpdir(), "dbmux-protocol-"));
   const key = randomBytes(32);
@@ -37,6 +38,10 @@ test("real SDK v2 Streamable HTTP handshake, tools, resources, scopes and revoca
     DDL_TIMEOUT_SECONDS: 60,
     TRANSACTION_TIMEOUT_SECONDS: 300,
     DB_SESSION_IDLE_TTL_SECONDS: 1800,
+    DB_MCP_READ_ONLY: false,
+    TRUST_PROXY: false,
+    ACTIVITY_LOG_RETENTION_DAYS: 0,
+    AUDIT_LOG_RETENTION_DAYS: 0,
   } satisfies Config;
   const http = createApp(gateway, config).listen(0, "127.0.0.1");
   await new Promise<void>((r) => http.once("listening", r));
@@ -86,6 +91,23 @@ test("real SDK v2 Streamable HTTP handshake, tools, resources, scopes and revoca
     ])
       assert.ok(tools.tools.some((t) => t.name === name));
     assert.ok(tools.tools.length > 50);
+    const gatewayInfo = await client.callTool({
+      name: "db_gateway_info",
+      arguments: {},
+    });
+    assert.deepEqual(
+      (
+        gatewayInfo.structuredContent as {
+          version?: string;
+          engines?: string[];
+        }
+      )?.version,
+      VERSION,
+    );
+    assert.deepEqual(
+      (gatewayInfo.structuredContent as { engines?: string[] })?.engines,
+      ["oracle", "postgres"],
+    );
     const result = await client.callTool({
       name: "db_connections",
       arguments: {},

@@ -20,6 +20,20 @@ export interface SavedConnection {
 }
 export class ConnectionManager {
   private readonly adapters = new Map<string, DatabaseAdapter>();
+  // Decrypted configs keyed by the sealed payload they came from, so repeat
+  // lookups avoid re-opening AES-GCM ciphertext on every tool call. The
+  // sealed string is the cache key: any save/rotation changes it and misses.
+  private readonly configCache = new Map<
+    string,
+    { sealed: string; config: ConnectionConfig }
+  >();
+  private decrypted(saved: SavedConnection): ConnectionConfig {
+    const hit = this.configCache.get(saved.id);
+    if (hit?.sealed === saved.sealed) return hit.config;
+    const config = this.store.vault.open<ConnectionConfig>(saved.sealed);
+    this.configCache.set(saved.id, { sealed: saved.sealed, config });
+    return config;
+  }
   constructor(
     readonly store: Store,
     private readonly config: Pick<
@@ -31,7 +45,7 @@ export class ConnectionManager {
     return this.store
       .list<SavedConnection>("connection")
       .map(({ sealed, ...safe }) => {
-        const c = this.store.vault.open<ConnectionConfig>(sealed);
+        const c = this.decrypted({ ...safe, sealed });
         return {
           ...safe,
           host: c.host,
@@ -54,7 +68,8 @@ export class ConnectionManager {
         "Connection is unavailable.",
         404,
       );
-    return this.store.vault.open<ConnectionConfig>(saved.sealed);
+    // Clone so callers can never mutate the cached plaintext.
+    return structuredClone(this.decrypted(saved));
   }
   async save(input: unknown) {
     const c = connectionSchema.parse(input);
@@ -111,6 +126,7 @@ export class ConnectionManager {
     return adapter;
   }
   async evict(id: string) {
+    this.configCache.delete(id);
     const a = this.adapters.get(id);
     if (a) {
       await a.close();

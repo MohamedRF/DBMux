@@ -175,6 +175,8 @@ Docker Desktop uses host filesystem sharing permissions. Rootless Docker and use
 docker compose up -d --build
 ```
 
+CI publishes the image to GHCR on every push to `main`, so later updates need no build: `docker compose down && docker compose pull && docker compose up -d` (or `./scripts/deploy-update.sh` / `.\scripts\deploy-update.ps1 -Code`). See [Updating a deployment](docs/installation.md#updating-a-deployment-docker).
+
 Open [http://localhost:3001](http://localhost:3001) and complete administrator setup. Compose binds to `127.0.0.1:3001` by default and stores metadata in `dbmux_data`. Inside the container, use `host.docker.internal` for a database on the Docker host; `localhost` refers to the gateway container.
 
 For remote access, configure the exact `PUBLIC_URL`, HTTPS, database firewall rules and administrative network restrictions. See [installation and reverse proxies](docs/installation.md).
@@ -277,7 +279,7 @@ The [central tool registry](src/mcp/tools.ts) defines the complete schemas and d
 | PostgreSQL | Pooled node-postgres adapter, scoped catalogs, bounded reads, positional binds and TLS verification | Disposable PostgreSQL 17 integration coverage. Retained transactions use one acquired client; migrations roll back together on failure.                                |
 | Oracle     | Pooled node-oracledb Thin adapter, scoped catalogs and named binds                                  | Live Oracle 19c acceptance outstanding. DDL commits implicitly; retained transactions allow DML only. Migrations may leave partial changes. Thick mode is not enabled. |
 
-Unknown SQL, administrative SQL, arbitrary procedural execution, RETURNING, CASCADE and parameterized scripts are deliberately denied. `db_execute_batch` splits scripts with the same fail-closed tokenizer, applies central policy to every statement before anything runs, rejects high-risk statements and stored definitions outright, and can run the whole script atomically (PostgreSQL; Oracle: SELECT/INSERT/UPDATE/DELETE only). `db_execute_batch` does not accept bind placeholders; use `db_execute` with binds for parameterized SQL. Oracle stored procedure/function/trigger/package definitions require a single CREATE header and END terminator; live compilation remains unverified.
+MERGE is supported as a high-risk statement requiring both insert and update grants plus confirmation. Unknown SQL, administrative SQL, arbitrary procedural execution, RETURNING, CASCADE and parameterized scripts are deliberately denied. `db_execute_batch` splits scripts with the same fail-closed tokenizer, applies central policy to every statement before anything runs, rejects high-risk statements and stored definitions outright, and can run the whole script atomically (PostgreSQL; Oracle: SELECT/INSERT/UPDATE/DELETE only). `db_execute_batch` does not accept bind placeholders; use `db_execute` with binds for parameterized SQL. Oracle stored procedure/function/trigger/package definitions require a single CREATE header and END terminator; live compilation remains unverified.
 
 Run **one gateway process per SQLite metadata volume**. Snapshots are bounded and cannot provide an atomic view of concurrent external DDL. SQL exports have a 10,000-record bound. Activity records have no automatic retention cleanup. OIDC/MFA and tamper-evident audit storage are not implemented.
 
@@ -287,19 +289,21 @@ See [PostgreSQL](docs/postgresql.md), [Oracle](docs/oracle.md) and [verification
 
 Start with [`.env.example`](.env.example). Important settings:
 
-| Setting                       | Purpose                                                                                                 |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `PUBLIC_URL`                  | Exact browser/client origin; local Node defaults to port 3000, Compose to host port 3001.               |
-| `SETUP_TOKEN`                 | Random bootstrap secret, at least 24 characters, used to create the first administrator.                |
-| `MCP_MASTER_KEY_FILE`         | File containing exactly 64 hexadecimal characters for the encryption key.                               |
-| `DATA_DIR`                    | Local metadata directory; Compose overrides this to `/app/data`, backed by `dbmux_data`.                |
-| `PORT`                        | Local Node listening port; Compose fixes the container port at 3000.                                    |
-| `BIND_ADDRESS` / `HOST_PORT`  | Compose host binding and published port, defaulting to `127.0.0.1:3001`.                                |
-| `QUERY_TIMEOUT_SECONDS`       | Query timeout, default 30 seconds.                                                                      |
-| `DDL_TIMEOUT_SECONDS`         | DDL timeout, default 60 seconds.                                                                        |
-| `TRANSACTION_TIMEOUT_SECONDS` | Retained transaction expiry, default 300 seconds.                                                       |
-| `DB_SESSION_IDLE_TTL_SECONDS` | Idle expiry for sessions opened with `db_open_session`, default 1800 seconds.                           |
-| `DB_MCP_READ_ONLY`            | `0`/`false` forces this process read-only, even over the saved policy; any other value never widens it. |
+| Setting                                                    | Purpose                                                                                                                                                    |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PUBLIC_URL`                                               | Exact browser/client origin; local Node defaults to port 3000, Compose to host port 3001.                                                                  |
+| `SETUP_TOKEN`                                              | Random bootstrap secret, at least 24 characters, used to create the first administrator.                                                                   |
+| `MCP_MASTER_KEY_FILE`                                      | File containing exactly 64 hexadecimal characters for the encryption key.                                                                                  |
+| `DATA_DIR`                                                 | Local metadata directory; Compose overrides this to `/app/data`, backed by `dbmux_data`.                                                                   |
+| `PORT`                                                     | Local Node listening port; Compose fixes the container port at 3000.                                                                                       |
+| `BIND_ADDRESS` / `HOST_PORT`                               | Compose host binding and published port, defaulting to `127.0.0.1:3001`.                                                                                   |
+| `QUERY_TIMEOUT_SECONDS`                                    | Query timeout, default 30 seconds.                                                                                                                         |
+| `DDL_TIMEOUT_SECONDS`                                      | DDL timeout, default 60 seconds.                                                                                                                           |
+| `TRANSACTION_TIMEOUT_SECONDS`                              | Retained transaction expiry, default 300 seconds.                                                                                                          |
+| `DB_SESSION_IDLE_TTL_SECONDS`                              | Idle expiry for sessions opened with `db_open_session`, default 1800 seconds.                                                                              |
+| `DB_MCP_READ_ONLY`                                         | `0`/`false` forces this process read-only, even over the saved policy; any other value never widens it.                                                    |
+| `TRUST_PROXY`                                              | `1`/`true` only behind a reverse proxy you control; enables `X-Forwarded-*` handling for rate limiting. Defaults off.                                      |
+| `ACTIVITY_LOG_RETENTION_DAYS` / `AUDIT_LOG_RETENTION_DAYS` | Positive day counts purge aged activity/audit rows at startup; `0` (default) disables automatic purging. Expired confirmations/sessions are always purged. |
 
 `/health` checks process availability. `/ready` additionally checks metadata storage. Neither checks database connectivity; use the authenticated connection test action.
 

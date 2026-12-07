@@ -33,6 +33,40 @@ const sqlInput = {
 const result = (value: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify(value) }],
 });
+// MCP annotations (mcp-builder guidance): tell clients which tools are
+// read-only or destructive so they can gate approvals and confirmations.
+const READ_ONLY_TOOLS = new Set([
+  "db_connections",
+  "db_connection_status",
+  "db_test_connection",
+  "db_server_info",
+  "db_describe_table",
+  "db_get_routine_source",
+  "db_object_dependencies",
+  "db_schema_context",
+  "db_query",
+  "db_sample_rows",
+  "db_explain",
+  "db_schema_diff",
+  "db_change_history",
+  "db_export_changes",
+  "db_migration_history",
+  "db_preview_change",
+]);
+function toolAnnotations(name: string) {
+  const readOnly =
+    READ_ONLY_TOOLS.has(name) ||
+    name.startsWith("db_list_") ||
+    name.startsWith("db_search_");
+  return {
+    readOnlyHint: readOnly,
+    destructiveHint:
+      !readOnly &&
+      (name === "db_execute_change" || name.startsWith("db_drop_")),
+    idempotentHint: readOnly,
+    openWorldHint: name !== "db_connections",
+  };
+}
 export function registerTools(
   server: McpServer,
   gateway: Gateway,
@@ -46,7 +80,11 @@ export function registerTools(
   ) {
     server.registerTool(
       name,
-      { description, inputSchema: z.object(shape) },
+      {
+        description,
+        inputSchema: z.object(shape),
+        annotations: toolAnnotations(name),
+      },
       async (args) => {
         try {
           const value = await trackTool(
@@ -58,7 +96,16 @@ export function registerTools(
               return await fn(args as z.infer<z.ZodObject<S>>);
             },
           );
-          return result(value);
+          // Keep the JSON text form for older clients and also return the
+          // object as structuredContent for clients that can consume it.
+          return {
+            ...result(value),
+            ...(value !== null &&
+            typeof value === "object" &&
+            !Array.isArray(value)
+              ? { structuredContent: value as Record<string, unknown> }
+              : {}),
+          };
         } catch (e) {
           return {
             ...result({ success: false, error: safeError(e) }),
@@ -225,24 +272,36 @@ export function registerTools(
           { schema, limit: a.limit, offset: a.offset },
         );
         truncated ||= tables.truncated;
-        for (const table of tables.rows) {
-          if (a.tables && !a.tables.includes(String(table.name))) continue;
-          const d = await gateway.describe(
-            identity,
-            a.connectionId,
-            "db_schema_context",
-            schema,
-            String(table.name),
+        const selected = tables.rows.filter(
+          (table) => !a.tables || a.tables.includes(String(table.name)),
+        );
+        // Describe tables with bounded concurrency instead of one-by-one;
+        // output order stays the catalog order.
+        for (let start = 0; start < selected.length; start += 5) {
+          const chunk = selected.slice(start, start + 5);
+          const described = await Promise.all(
+            chunk.map(async (table) => ({
+              table,
+              description: await gateway.describe(
+                identity,
+                a.connectionId,
+                "db_schema_context",
+                schema,
+                String(table.name),
+              ),
+            })),
           );
-          output.push(`\n${schema}.${table.name}`);
-          for (const c of d.columns as Record<string, unknown>[])
-            output.push(
-              `${c.column_name} ${c.data_type}${c.char_length ? "(" + c.char_length + ")" : ""} ${c.is_nullable === "NO" || c.is_nullable === "N" ? "NOT NULL" : ""}`,
-            );
-          if (a.includeRelations)
-            output.push("Constraints: " + JSON.stringify(d.constraints));
-          if (a.includeIndexes)
-            output.push("Indexes: " + JSON.stringify(d.indexes));
+          for (const { table, description: d } of described) {
+            output.push(`\n${schema}.${table.name}`);
+            for (const c of d.columns as Record<string, unknown>[])
+              output.push(
+                `${c.column_name} ${c.data_type}${c.char_length ? "(" + c.char_length + ")" : ""} ${c.is_nullable === "NO" || c.is_nullable === "N" ? "NOT NULL" : ""}`,
+              );
+            if (a.includeRelations)
+              output.push("Constraints: " + JSON.stringify(d.constraints));
+            if (a.includeIndexes)
+              output.push("Indexes: " + JSON.stringify(d.indexes));
+          }
         }
       }
       const value = output.join("\n");
@@ -382,7 +441,13 @@ export function registerTools(
               a.parameters,
               a.context,
             )
-          : gateway.preview(identity, a.connectionId, name, a.sql),
+          : gateway.previewWithExplain(
+              identity,
+              a.connectionId,
+              name,
+              a.sql,
+              a.parameters,
+            ),
     );
   tool(
     "db_execute_change",

@@ -51,6 +51,7 @@ export class Gateway {
     seconds = 300,
     onFailure: (id: string) => void = () => undefined,
     sessionSeconds = 1800,
+    private readonly isReadOnly: () => boolean = () => readOnlyForced(),
   ) {
     this.transactions = new Transactions(seconds, onFailure);
     this.sessions = new Sessions(sessionSeconds, onFailure);
@@ -177,6 +178,27 @@ export class Gateway {
         : [],
     };
   }
+  // Preview plus, for statements that can be explained, the estimated plan
+  // (never EXPLAIN ANALYZE). Explain failures degrade to a safe error code
+  // instead of failing the preview itself.
+  async previewWithExplain(
+    identity: Identity,
+    id: string,
+    tool: string,
+    sql: string,
+    parameters: Binds,
+  ) {
+    const preview = this.preview(identity, id, tool, sql);
+    if (!["READ", "UPDATE", "DELETE"].includes(preview.category))
+      return preview;
+    try {
+      const access = this.authorize(identity, id, tool);
+      const explain = await access.adapter.explain(sql, parameters);
+      return { ...preview, explain };
+    } catch (error) {
+      return { ...preview, explainError: safeError(error) };
+    }
+  }
   prepare(
     identity: Identity,
     id: string,
@@ -263,7 +285,7 @@ export class Gateway {
       ...a.config.policy,
       engine: a.config.engine,
     });
-    if (readOnlyForced() && analysis.category !== "READ")
+    if (this.isReadOnly() && analysis.category !== "READ")
       throw new GatewayError(
         "READ_ONLY",
         "DB_MCP_READ_ONLY disables non-read statements for this process.",
@@ -298,7 +320,7 @@ export class Gateway {
       options.transactionId &&
       a.config.engine === "oracle" &&
       analysis.category !== "READ" &&
-      !["INSERT", "UPDATE", "DELETE"].includes(analysis.category)
+      !["INSERT", "UPDATE", "DELETE", "MERGE"].includes(analysis.category)
     )
       throw new GatewayError(
         "DML_TRANSACTION_ONLY",
@@ -527,7 +549,7 @@ export class Gateway {
           "CONFIRMATION_REQUIRED",
           `Statement ${index + 1} requires confirmation; prepare and confirm it separately with db_prepare_change/db_execute_change.`,
         );
-    if (readOnlyForced() && classifications.some((c) => c.category !== "READ"))
+    if (this.isReadOnly() && classifications.some((c) => c.category !== "READ"))
       throw new GatewayError(
         "READ_ONLY",
         "DB_MCP_READ_ONLY disables non-read statements for this process.",
@@ -535,10 +557,14 @@ export class Gateway {
       );
     if (options.useTransaction && a.config.engine === "oracle")
       for (const [index, analysis] of classifications.entries())
-        if (!["READ", "INSERT", "UPDATE", "DELETE"].includes(analysis.category))
+        if (
+          !["READ", "INSERT", "UPDATE", "DELETE", "MERGE"].includes(
+            analysis.category,
+          )
+        )
           throw new GatewayError(
             "DML_TRANSACTION_ONLY",
-            `Statement ${index + 1} implicit-commits under Oracle; a transactional batch accepts SELECT/INSERT/UPDATE/DELETE only.`,
+            `Statement ${index + 1} implicit-commits under Oracle; a transactional batch accepts SELECT/INSERT/UPDATE/DELETE/MERGE only.`,
           );
     const batchId = randomUUID();
     const batchContext = { ...context, batchId };
@@ -652,7 +678,7 @@ export class Gateway {
     context: Record<string, string>,
   ) {
     const a = this.authorize(identity, id, "db_apply_migration");
-    if (readOnlyForced())
+    if (this.isReadOnly())
       throw new GatewayError(
         "READ_ONLY",
         "DB_MCP_READ_ONLY disables non-read statements for this process.",
@@ -807,6 +833,13 @@ export class Gateway {
       replayWarning:
         "Parameterized statements require the accompanying bind values. Review against schema conventions before replay.",
     };
+  }
+  // Release every pinned runtime handle (retained transactions and
+  // sessions) for a connection whose configuration is being replaced or
+  // removed, so no handle outlives the pool it was acquired from.
+  async closeConnectionRuntime(id: string) {
+    await this.transactions.closeConnection(id);
+    await this.sessions.closeConnection(id);
   }
   async close() {
     await this.sessions.close();

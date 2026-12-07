@@ -20,12 +20,43 @@ export interface ActivityQuery {
   count?: boolean;
 }
 
+export interface AuditIntegrityReport {
+  checked: number;
+  ok: boolean;
+  failures: number[];
+}
+export interface PurgeReport {
+  activity: number;
+  audit: number;
+  expiredRecords: number;
+}
+// Canonical integrity input for one finished audit row. The sealed payload
+// is covered verbatim, so any later edit to payload or metadata is detected.
+function auditIntegrityInput(
+  id: number,
+  timestamp: string,
+  owner: string,
+  connectionId: string,
+  tool: string,
+  status: string,
+  sealed: string,
+): string {
+  return JSON.stringify([
+    id,
+    timestamp,
+    owner,
+    connectionId,
+    tool,
+    status,
+    sealed,
+  ]);
+}
 export class Store {
   readonly db: DatabaseSync;
   private closed = false;
   constructor(
     directory: string,
-    readonly vault: Vault,
+    public vault: Vault,
   ) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const file = join(directory, "dbmux.sqlite");
@@ -36,7 +67,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS activity_log(id INTEGER PRIMARY KEY AUTOINCREMENT,timestamp TEXT NOT NULL,kind TEXT NOT NULL,actor_id TEXT NOT NULL,actor_name TEXT NOT NULL,operation TEXT NOT NULL,source TEXT NOT NULL,request_id TEXT NOT NULL,status TEXT NOT NULL,duration_ms INTEGER NOT NULL DEFAULT 0,http_status INTEGER,error_code TEXT);
       CREATE INDEX IF NOT EXISTS activity_time ON activity_log(timestamp,id);
       CREATE TABLE IF NOT EXISTS records(kind TEXT NOT NULL,id TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(kind,id));
-      CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT,timestamp TEXT NOT NULL,owner TEXT NOT NULL,connection_id TEXT NOT NULL,tool TEXT NOT NULL,status TEXT NOT NULL,payload TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT,timestamp TEXT NOT NULL,owner TEXT NOT NULL,connection_id TEXT NOT NULL,tool TEXT NOT NULL,status TEXT NOT NULL,payload TEXT NOT NULL,entry_hash TEXT);
       CREATE TABLE IF NOT EXISTS mcp_migrations(connection_id TEXT NOT NULL,name TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(connection_id,name));`);
     // Add nullable correlation fields without rewriting or discarding old audits.
     this.db.exec("BEGIN IMMEDIATE");
@@ -45,6 +76,7 @@ export class Store {
         ["activity_log", "connection_id", "TEXT"],
         ["audit_log", "request_id", "TEXT"],
         ["audit_log", "activity_id", "INTEGER"],
+        ["audit_log", "entry_hash", "TEXT"],
       ] as const) {
         const columns = this.db.prepare(`PRAGMA table_info(${table})`).all();
         if (!columns.some((row) => row.name === column))
@@ -57,7 +89,8 @@ export class Store {
         CREATE INDEX IF NOT EXISTS activity_actor ON activity_log(actor_id,id);
         CREATE INDEX IF NOT EXISTS activity_connection ON activity_log(connection_id,id);
         CREATE INDEX IF NOT EXISTS activity_operation ON activity_log(operation,id);
-        CREATE INDEX IF NOT EXISTS audit_request ON audit_log(request_id,id); COMMIT`);
+        CREATE INDEX IF NOT EXISTS audit_request ON audit_log(request_id,id);
+        CREATE INDEX IF NOT EXISTS token_hash_idx ON records(kind,(json_extract(payload,'$.hash'))); COMMIT`);
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
@@ -125,9 +158,153 @@ export class Store {
     );
   }
   finishAudit(id: number, status: string, payload: unknown) {
+    const sealed = this.vault.seal(payload);
+    const row = this.db
+      .prepare(
+        "SELECT timestamp,owner,connection_id,tool FROM audit_log WHERE id=?",
+      )
+      .get(id);
+    const entryHash = row
+      ? this.vault.hmac(
+          auditIntegrityInput(
+            id,
+            String(row.timestamp),
+            String(row.owner),
+            String(row.connection_id),
+            String(row.tool),
+            status,
+            sealed,
+          ),
+        )
+      : null;
     this.db
-      .prepare("UPDATE audit_log SET status=?,payload=? WHERE id=?")
-      .run(status, this.vault.seal(payload), id);
+      .prepare(
+        "UPDATE audit_log SET status=?,payload=?,entry_hash=? WHERE id=?",
+      )
+      .run(status, sealed, entryHash, id);
+  }
+  // Recompute the keyed integrity hash of every finished audit row. Rows
+  // still pending (entry_hash NULL) are not covered until they finish.
+  verifyAuditIntegrity(): AuditIntegrityReport {
+    const rows = this.db
+      .prepare(
+        "SELECT id,timestamp,owner,connection_id,tool,status,payload,entry_hash FROM audit_log WHERE entry_hash IS NOT NULL ORDER BY id",
+      )
+      .all();
+    const failures: number[] = [];
+    for (const row of rows) {
+      const input = auditIntegrityInput(
+        Number(row.id),
+        String(row.timestamp),
+        String(row.owner),
+        String(row.connection_id),
+        String(row.tool),
+        String(row.status),
+        String(row.payload),
+      );
+      if (!this.vault.hmacEquals(input, String(row.entry_hash)))
+        failures.push(Number(row.id));
+    }
+    return { checked: rows.length, ok: failures.length === 0, failures };
+  }
+  // Delete aged activity/audit rows and expired confirmation/session
+  // records. Day counts of 0 disable that purge (rows are kept).
+  purgeExpired(retention: {
+    activityDays?: number;
+    auditDays?: number;
+    now?: Date;
+  }): PurgeReport {
+    const now = retention.now ?? new Date();
+    const report: PurgeReport = { activity: 0, audit: 0, expiredRecords: 0 };
+    if (retention.activityDays && retention.activityDays > 0) {
+      const cutoff = new Date(
+        now.getTime() - retention.activityDays * 86400000,
+      ).toISOString();
+      report.activity = Number(
+        this.db
+          .prepare("DELETE FROM activity_log WHERE timestamp<?")
+          .run(cutoff).changes,
+      );
+    }
+    if (retention.auditDays && retention.auditDays > 0) {
+      const cutoff = new Date(
+        now.getTime() - retention.auditDays * 86400000,
+      ).toISOString();
+      report.audit = Number(
+        this.db.prepare("DELETE FROM audit_log WHERE timestamp<?").run(cutoff)
+          .changes,
+      );
+    }
+    report.expiredRecords = Number(
+      this.db
+        .prepare(
+          "DELETE FROM records WHERE kind IN ('confirmation','session') AND json_extract(payload,'$.expiresAt') IS NOT NULL AND json_extract(payload,'$.expiresAt')<=?",
+        )
+        .run(now.getTime()).changes,
+    );
+    return report;
+  }
+  // Re-seal every sealed record and audit payload under a new vault (master
+  // key rotation). Run offline with the gateway stopped; integrity hashes
+  // are recomputed under the new key so verification keeps working.
+  rotateVault(next: Vault): { records: number; audits: number } {
+    let records = 0;
+    let audits = 0;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const updateRecord = this.db.prepare(
+        "UPDATE records SET payload=? WHERE kind=? AND id=?",
+      );
+      for (const row of this.db
+        .prepare("SELECT kind,id,payload FROM records")
+        .all()) {
+        const parsed = JSON.parse(String(row.payload)) as Record<
+          string,
+          unknown
+        >;
+        if (typeof parsed.sealed !== "string") continue;
+        parsed.sealed = next.seal(this.vault.open(parsed.sealed));
+        updateRecord.run(
+          JSON.stringify(parsed),
+          String(row.kind),
+          String(row.id),
+        );
+        records++;
+      }
+      const updateAudit = this.db.prepare(
+        "UPDATE audit_log SET payload=?,entry_hash=? WHERE id=?",
+      );
+      for (const row of this.db
+        .prepare(
+          "SELECT id,timestamp,owner,connection_id,tool,status,payload,entry_hash FROM audit_log ORDER BY id",
+        )
+        .all()) {
+        const id = Number(row.id);
+        const sealed = next.seal(this.vault.open(String(row.payload)));
+        const entryHash =
+          row.entry_hash === null
+            ? null
+            : next.hmac(
+                auditIntegrityInput(
+                  id,
+                  String(row.timestamp),
+                  String(row.owner),
+                  String(row.connection_id),
+                  String(row.tool),
+                  String(row.status),
+                  sealed,
+                ),
+              );
+        updateAudit.run(sealed, entryHash, id);
+        audits++;
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    this.vault = next;
+    return { records, audits };
   }
   history(
     connectionId: string,

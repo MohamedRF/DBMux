@@ -22,7 +22,7 @@ const logger = pino({
 export function foundationApp() {
   const app = express();
   app.disable("x-powered-by");
-  app.use(express.json({ limit: "256kb" }));
+  app.use(express.json({ limit: "2mb" }));
   app.get("/health", (_req, res) => res.json({ status: "ok", mcp: true }));
   app.get("/ready", (_req, res) => res.json({ status: "ready" }));
   app.post("/mcp", (_req, res) =>
@@ -76,6 +76,9 @@ function invalidInput(error: ZodError) {
 export function createApp(gateway: Gateway, config: Config) {
   const app = express();
   app.disable("x-powered-by");
+  // Trust X-Forwarded-* only when an operator-configured proxy sets them;
+  // otherwise every client behind a proxy would share one rate-limit bucket.
+  app.set("trust proxy", config.TRUST_PROXY);
   // Never compress /mcp: an SSE-upgraded MCP response must flush each frame
   // immediately, not wait for the compression buffer to fill.
   app.use(
@@ -141,7 +144,7 @@ export function createApp(gateway: Gateway, config: Config) {
       activityId?: number;
       errorCode?: string;
     } = {
-      source: req.socket.remoteAddress ?? "unknown",
+      source: req.ip ?? req.socket.remoteAddress ?? "unknown",
       requestId: randomUUID(),
     };
     const id = gateway.manager.store.startActivity({
@@ -202,10 +205,18 @@ export function createApp(gateway: Gateway, config: Config) {
       });
     const isLogin = ["/api/login", "/api/setup"].includes(req.path);
     const key =
-      (req.socket.remoteAddress ?? "unknown") + (isLogin ? ":auth" : "");
+      (req.ip ?? req.socket.remoteAddress ?? "unknown") +
+      (isLogin ? ":auth" : "");
     const now = Date.now();
-    for (const [k, v] of attempts) if (v.until < now) attempts.delete(k);
-    const entry = attempts.get(key) ?? { count: 0, until: now + 60000 };
+    // Sweep expired buckets only when the map grows large; per-key window
+    // reset below keeps limits correct without an O(n) scan per request.
+    if (attempts.size > 4096)
+      for (const [k, v] of attempts) if (v.until < now) attempts.delete(k);
+    let entry = attempts.get(key);
+    if (!entry || entry.until <= now) {
+      entry = { count: 0, until: now + 60000 };
+      attempts.set(key, entry);
+    }
     if (++entry.count > (isLogin ? 10 : 300))
       return res.status(429).json({
         error: {
@@ -216,7 +227,13 @@ export function createApp(gateway: Gateway, config: Config) {
     attempts.set(key, entry);
     next();
   });
-  app.use(express.json({ limit: "512kb" }));
+  // /mcp tool schemas allow scripts up to 1M characters; give that route a
+  // matching body budget while admin API bodies stay tightly capped.
+  const mcpJson = express.json({ limit: "2mb" });
+  const apiJson = express.json({ limit: "512kb" });
+  app.use((req, res, next) =>
+    (req.path === "/mcp" ? mcpJson : apiJson)(req, res, next),
+  );
   app.get("/health", (_req, res) => res.json({ status: "ok", mcp: true }));
   app.get("/ready", (_req, res) => {
     gateway.manager.store.db.prepare("SELECT 1").get();

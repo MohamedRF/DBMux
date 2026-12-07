@@ -10,6 +10,12 @@ import { Gateway } from "./services/gateway.js";
 const logger = pino({ redact: ["password", "token", "authorization", "key"] });
 const config = loadConfig();
 const store = new Store(config.DATA_DIR, new Vault(config.key));
+const purged = store.purgeExpired({
+  activityDays: config.ACTIVITY_LOG_RETENTION_DAYS,
+  auditDays: config.AUDIT_LOG_RETENTION_DAYS,
+});
+if (purged.activity || purged.audit || purged.expiredRecords)
+  logger.info({ purged }, "Purged expired log records at startup");
 const manager = new ConnectionManager(store, config);
 const gateway = new Gateway(
   manager,
@@ -18,6 +24,7 @@ const gateway = new Gateway(
   (id) =>
     logger.error({ id }, "Retained transaction or session cleanup failed"),
   config.DB_SESSION_IDLE_TTL_SECONDS,
+  () => config.DB_MCP_READ_ONLY,
 );
 const server = createApp(gateway, config).listen(config.PORT, () =>
   logger.info({ port: config.PORT }, "DBMux listening"),
